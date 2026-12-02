@@ -104,7 +104,7 @@ jobs:
 
   web-e2e-mock-smoke:
     name: Web E2E Mock Smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
 
@@ -138,7 +138,7 @@ jobs:
 
   web-e2e-mock-full:
     name: Web E2E Mock Full
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
 
