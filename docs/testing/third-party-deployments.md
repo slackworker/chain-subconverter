@@ -1,6 +1,6 @@
 # 第三方设备部署回归记录（公开结论）
 
-> **当前验证镜像**：软路由 vps-01 为 `ghcr.io/slackworker/chain-subconverter:3.3.0-beta.6`（与 `beta-latest` 同 digest `sha256:21822d293485ec681c028bb7d5ae77b03d034112fb19a381225953579d1c2fff`，`v3.3.0-beta.6` @ `2ec74b2`）。vps-02 与 Koyeb 本轮未更新，仍为 `v3.3.0-beta.5`。正式里程碑见 [`v3.3.0-beta.6`](../../RELEASES.md#v330-beta6)。
+> **当前验证镜像**：软路由 vps-01 为 `ghcr.io/slackworker/chain-subconverter:3.3.0-beta.7`（与 `beta-latest` 同 digest `sha256:b071c71b4d90de5519ae6839ccdbabc24b202ea9056e11af6e0f3ae24b14bf17`，`v3.3.0-beta.7` @ `282d62b`）。vps-02 与 Koyeb 本轮未更新，仍为 `v3.3.0-beta.5`。正式里程碑见 [`v3.3.0-beta.7`](../../RELEASES.md#v330-beta7)。
 
 按 [runbook.md](runbook.md) 字段记录**当前一轮**结论；部署步骤见 [../../deploy/README.md](../../deploy/README.md)。E2E 命令见 [runbook.md#公网-e2e第三方部署](runbook.md#公网-e2e第三方部署)。
 
@@ -21,7 +21,7 @@
 
 | 形态 | 设备 / 平台 | 最近回归 | 结果 |
 |------|-------------|----------|------|
-| **内网一体化** | vps-01（LAN Compose） | 2026-10-09 | **smoke + full 通过** |
+| **内网一体化** | vps-01（LAN Compose） | 2026-12-02 | **smoke + full 通过** |
 | **公网 HTTPS 一体化** | vps-02（反代 + Compose） | 2026-09-05 | **smoke + full 通过** |
 | **双 Docker 分离** | Koyeb + vps-02（demo preview） | 2026-09-05 | **smoke + full 通过** |
 
@@ -29,22 +29,22 @@
 
 ---
 
-## 内网一体化 — vps-01（2026-10-09）
+## 内网一体化 — vps-01（2026-12-02）
 
-- **镜像 tag**：`ghcr.io/slackworker/chain-subconverter:3.3.0-beta.6`（与 `beta-latest` 同 digest `sha256:21822d29…`，`v3.3.0-beta.6` @ `2ec74b2`）；`subconverter:integration-chain-subconverter` 未动
+- **镜像 tag**：`ghcr.io/slackworker/chain-subconverter:3.3.0-beta.7`（与 `beta-latest` 同 digest `sha256:b071c71b…`，`v3.3.0-beta.7` @ `282d62b`）；`subconverter:integration-chain-subconverter` 未动
 - **设备**：内网 LAN Compose，`HOST_PORT=11200`
 - **USER_FACING_BASE_URL** / **TRUSTED_PROXY_CIDRS**：均未设置
 - **DEFAULT_TEMPLATE_URL**：slackworker fork（见 [deploy/docker-compose.yml](../../deploy/docker-compose.yml)）
-- **回归**：compose 中 app 镜像由手工预览的 `dev-latest` 改为固定 `3.3.0-beta.6` 后 `docker compose pull && up --force-recreate app`；WSL `third-party-smoke.sh`（`real-smoke` + `real-full`）
+- **回归**：compose 中 app 镜像由 `3.3.0-beta.6` 改为 `3.3.0-beta.7` 后 `docker compose pull app && up -d --force-recreate app`；WSL `third-party-smoke.sh`（`real-smoke` + `real-full`）
 - **结果**：**smoke + full 通过**
-- **关键发现**：LAN 内网入口无反代时无需 `TRUSTED_PROXY_CIDRS`；`runtime-status` 报告 `v3.3.0-beta.6` / `2ec74b2`。vps-02 与 Koyeb 本轮未更新
+- **关键发现**：LAN 内网入口无反代时无需 `TRUSTED_PROXY_CIDRS`；`runtime-status` 报告 `v3.3.0-beta.7` / `282d62b`。vps-02 与 Koyeb 本轮未更新
 - **细节**：SSH、入口 URL、smoke 命令见 [third-party-deployments.local.md](third-party-deployments.local.md)
 
 ---
 
 ## 公网 HTTPS 一体化 — vps-02（2026-09-05）
 
-- **镜像 tag**：与 vps-01 同 tag（`beta-latest`，`v3.3.0-beta.5` @ `abb3dae`）；`subconverter:integration-chain-subconverter` 同 vps-01
+- **镜像 tag**：`v3.3.0-beta.5` @ `abb3dae`（2026-12-02 未更新）；`subconverter:integration-chain-subconverter` 未动
 - **设备**：公网 VPS（OpenResty → `127.0.0.1:11200`）
 - **USER_FACING_BASE_URL**：未设置
 - **TRUSTED_PROXY_CIDRS**：`172.16.0.0/12`（缺省会导致 `longUrl` 为 `http://`）

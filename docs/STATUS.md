@@ -62,5 +62,5 @@
 
 | 类别 | 摘要 |
 |------|------|
-| **第三方部署** | 2026-10-09：软路由 vps-01 固定 `3.3.0-beta.6` @ `2ec74b2` **real-smoke + real-full 通过**；vps-02 / Koyeb 仍为 `v3.3.0-beta.5` — 见 [third-party-deployments.md](testing/third-party-deployments.md) |
-| **本地自动化基线** | 2026-10-09：`go test ./...`、`npm run test`、`mock-smoke`/`mock-full`、`build:default`（及 `b1`–`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；`beta` CI @ `2ec74b2` **通过**；见 [runbook.md](testing/runbook.md) |
+| **第三方部署** | 2026-12-02：软路由 vps-01 固定 `3.3.0-beta.7` @ `282d62b` **real-smoke + real-full 通过**；vps-02 / Koyeb 仍为 `v3.3.0-beta.5` — 见 [third-party-deployments.md](testing/third-party-deployments.md) |
+| **本地自动化基线** | 2026-12-02：`go test ./...`、`npm run test`、`build:default`（及 `b1`–`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；`mock-smoke`/`mock-full` 与 `dev` CI @ `282d62b` **通过**；见 [runbook.md](testing/runbook.md) |
