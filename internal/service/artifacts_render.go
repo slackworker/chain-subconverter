@@ -10,6 +10,7 @@ import (
 const (
 	switchOptimizationTimeout        = "1000"
 	switchOptimizationMaxFailedTimes = "1"
+	regionGroupProbeIntervalSeconds  = "86400"
 )
 
 func renderCompleteConfigYAML(
@@ -29,7 +30,7 @@ func renderCompleteConfigYAML(
 		if err := applySwitchOptimizationOverrides(root, snapshot, proxyGroupChainTargetNames, lines, deletedLines, replacedLines); err != nil {
 			return err
 		}
-		return nil
+		return applyRegionGroupProbeIntervals(root, regionGroupNames, lines, replacedLines)
 	})
 }
 
@@ -76,7 +77,10 @@ func stripLandingNodesFromCompleteConfigYAML(
 		if err := stripLandingNodesFromProxyGroups(root, landingNames, regionGroupNames, nil, deletedLines); err != nil {
 			return err
 		}
-		return applySwitchOptimizationOverrides(root, snapshot, proxyGroupChainTargetNames, lines, deletedLines, replacedLines)
+		if err := applySwitchOptimizationOverrides(root, snapshot, proxyGroupChainTargetNames, lines, deletedLines, replacedLines); err != nil {
+			return err
+		}
+		return applyRegionGroupProbeIntervals(root, regionGroupNames, lines, replacedLines)
 	})
 }
 
@@ -301,6 +305,105 @@ func applySwitchOptimizationOverrides(
 		}
 	}
 
+	return nil
+}
+
+func applyRegionGroupProbeIntervals(
+	root *yaml.Node,
+	regionGroupNames map[string]struct{},
+	lines []string,
+	replacedLines map[int]string,
+) error {
+	if len(regionGroupNames) == 0 {
+		return nil
+	}
+
+	proxyGroupsNode := yamlMappingValue(root, "proxy-groups")
+	if proxyGroupsNode == nil {
+		return fmt.Errorf("full-base YAML is missing proxy-groups")
+	}
+	if proxyGroupsNode.Kind != yaml.SequenceNode {
+		return fmt.Errorf("full-base YAML field %q must be a sequence", "proxy-groups")
+	}
+
+	for index, groupNode := range proxyGroupsNode.Content {
+		if groupNode.Kind != yaml.MappingNode {
+			return fmt.Errorf("proxy-group entry must be a mapping")
+		}
+
+		nameNode := yamlMappingValue(groupNode, "name")
+		if nameNode == nil {
+			return fmt.Errorf("proxy-group entry is missing name")
+		}
+		if _, ok := regionGroupNames[nameNode.Value]; !ok {
+			continue
+		}
+
+		groupType := ""
+		if typeNode := yamlMappingValue(groupNode, "type"); typeNode != nil {
+			groupType = typeNode.Value
+		}
+		if !proxyGroupUsesHealthCheck(groupType) {
+			continue
+		}
+
+		startIndex := groupNode.Line - 1
+		if startIndex < 0 || startIndex >= len(lines) {
+			return fmt.Errorf("proxy-group line %d is out of range", groupNode.Line)
+		}
+
+		endIndex := len(lines)
+		if index+1 < len(proxyGroupsNode.Content) {
+			nextIndex := proxyGroupsNode.Content[index+1].Line - 1
+			if nextIndex > startIndex {
+				endIndex = nextIndex
+			}
+		}
+
+		if err := applyRegionGroupProbeIntervalLines(lines, startIndex, endIndex, replacedLines); err != nil {
+			return fmt.Errorf("apply region group probe interval for %q: %w", nameNode.Value, err)
+		}
+	}
+
+	return nil
+}
+
+func proxyGroupUsesHealthCheck(groupType string) bool {
+	switch strings.ToLower(strings.TrimSpace(groupType)) {
+	case "url-test", "fallback", "load-balance", "smart":
+		return true
+	default:
+		return false
+	}
+}
+
+func applyRegionGroupProbeIntervalLines(lines []string, startIndex int, endIndex int, replacedLines map[int]string) error {
+	fieldIndent := proxyGroupFieldIndent(lines, startIndex, endIndex)
+	proxiesLineIndex := -1
+	for lineIndex := startIndex + 1; lineIndex < endIndex; lineIndex++ {
+		indent, key, _, ok := parseMappingFieldLine(lines[lineIndex])
+		if !ok {
+			continue
+		}
+		if key == "interval" {
+			replacedLines[lineIndex] = indent + "interval: " + regionGroupProbeIntervalSeconds
+			return nil
+		}
+		if key == "proxies" {
+			proxiesLineIndex = lineIndex
+		}
+	}
+
+	if proxiesLineIndex < 0 {
+		return fmt.Errorf("proxy-group block has no insertion point for probe interval")
+	}
+
+	insertion := fieldIndent + "interval: " + regionGroupProbeIntervalSeconds
+	base := lines[proxiesLineIndex]
+	if existing, ok := replacedLines[proxiesLineIndex]; ok {
+		base = existing
+	}
+	replacedLines[proxiesLineIndex] = insertion + "\n" + base
 	return nil
 }
 

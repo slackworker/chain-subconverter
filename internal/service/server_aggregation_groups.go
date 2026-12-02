@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	serverAggregationGroupURL            = "https://cp.cloudflare.com/generate_204"
+	templateHealthCheckURLFallback       = "https://www.gstatic.com/generate_204"
 	serverAggregationGroupInterval       = "300"
 	serverAggregationGroupTimeout        = "1000"
 	serverAggregationGroupMaxFailedTimes = "1"
@@ -45,7 +45,7 @@ func appendServerAggregationGroupsToCompleteConfigYAML(fullYAML string, snapshot
 	if err != nil {
 		return "", err
 	}
-	groupLines := renderManagedServerAggregationGroupLines(managedGroups)
+	groupLines := renderManagedServerAggregationGroupLines(managedGroups, templateHealthCheckURL(root))
 	if insertIndex < 0 || insertIndex > len(lines) {
 		return "", fmt.Errorf("proxy-groups insertion line %d is out of range", insertIndex)
 	}
@@ -443,7 +443,46 @@ func serverAggregationGroupNeedsHealthCheckFields(groupType string) bool {
 	}
 }
 
-func renderManagedServerAggregationGroupLines(groups []managedServerAggregationGroup) []string {
+func templateHealthCheckURL(root *yaml.Node) string {
+	counts := make(map[string]int)
+	order := make([]string, 0)
+	proxyGroupsNode := yamlMappingValue(root, "proxy-groups")
+	if proxyGroupsNode == nil || proxyGroupsNode.Kind != yaml.SequenceNode {
+		return templateHealthCheckURLFallback
+	}
+	for _, groupNode := range proxyGroupsNode.Content {
+		if groupNode.Kind != yaml.MappingNode {
+			continue
+		}
+		urlNode := yamlMappingValue(groupNode, "url")
+		if urlNode == nil || urlNode.Kind != yaml.ScalarNode {
+			continue
+		}
+		healthCheckURL := strings.Trim(strings.TrimSpace(urlNode.Value), `"'`)
+		if healthCheckURL == "" {
+			continue
+		}
+		if counts[healthCheckURL] == 0 {
+			order = append(order, healthCheckURL)
+		}
+		counts[healthCheckURL]++
+	}
+
+	selected := ""
+	selectedCount := 0
+	for _, healthCheckURL := range order {
+		if counts[healthCheckURL] > selectedCount {
+			selected = healthCheckURL
+			selectedCount = counts[healthCheckURL]
+		}
+	}
+	if selected == "" {
+		return templateHealthCheckURLFallback
+	}
+	return selected
+}
+
+func renderManagedServerAggregationGroupLines(groups []managedServerAggregationGroup, healthCheckURL string) []string {
 	lines := make([]string, 0, len(groups)*8)
 	for _, group := range groups {
 		lines = append(lines,
@@ -452,7 +491,7 @@ func renderManagedServerAggregationGroupLines(groups []managedServerAggregationG
 		)
 		if serverAggregationGroupNeedsHealthCheckFields(group.Type) {
 			lines = append(lines,
-				"    url: "+serverAggregationGroupURL,
+				"    url: "+healthCheckURL,
 				"    interval: "+serverAggregationGroupInterval,
 				"    timeout: "+serverAggregationGroupTimeout,
 				"    max-failed-times: "+serverAggregationGroupMaxFailedTimes,

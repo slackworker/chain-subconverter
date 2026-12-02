@@ -82,8 +82,8 @@ func TestRenderCompleteConfig_NoneModeRemovesDialerProxy(t *testing.T) {
 					SourceLandingNodeName: "HK Landing",
 					ProxyName:             "HK Landing",
 					Mode:                  "none",
-				
-					Server:                "landing.example.com",
+
+					Server: "landing.example.com",
 				},
 			},
 		},
@@ -121,9 +121,9 @@ func TestBuildManagedLandingConfigYAML_DerivesClonedRows(t *testing.T) {
 				ProxyName:             "HK Landing",
 				Mode:                  "chain",
 				TargetName:            &chainTarget,
-			
-					Server:                "landing.example.com",
-				},
+
+				Server: "landing.example.com",
+			},
 			{
 				RowID:                 "hk-2",
 				SourceLandingNodeName: "HK Landing",
@@ -199,8 +199,8 @@ func TestRenderCompleteConfig_AppendsServerAggregationGroup(t *testing.T) {
 					ProxyName:             "HK Landing",
 					Mode:                  "chain",
 					TargetName:            &chainTarget,
-				
-					Server:                "landing.example.com",
+
+					Server: "landing.example.com",
 				},
 				{
 					RowID:                 "hk-2",
@@ -297,7 +297,7 @@ func TestRenderCompleteConfig_AppliesSwitchOptimizationOverrides(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"    interval: 300",
+		"    interval: 86400",
 		"    timeout: 1000",
 		"    max-failed-times: 1",
 		"    tolerance: 50",
@@ -307,6 +307,7 @@ func TestRenderCompleteConfig_AppliesSwitchOptimizationOverrides(t *testing.T) {
 		}
 	}
 	for _, absent := range []string{
+		"    interval: 300",
 		"    interval: 60",
 		"    lazy: false",
 	} {
@@ -316,6 +317,105 @@ func TestRenderCompleteConfig_AppliesSwitchOptimizationOverrides(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "    url: https://example.com/original") {
 		t.Fatalf("rendered config should preserve template health check url:\n%s", rendered)
+	}
+}
+
+func TestRenderCompleteConfig_RelaxesRegionGroupIntervalAndFollowsTemplateHealthCheckURL(t *testing.T) {
+	fixtures := ConversionFixtures{
+		LandingDiscoveryYAML: "proxies:\n- {name: HK Landing, type: ss}\n",
+		TransitDiscoveryYAML: buildTransitDiscoveryFixture([]string{"- {name: transit-a, type: ss}"}, map[string]string{
+			"🇭🇰 香港节点": "transit-a",
+		}),
+		FullBaseYAML: strings.Join([]string{
+			"proxies:",
+			"- {name: HK Landing, type: ss, server: landing.example.com, port: 443}",
+			"- {name: HK Landing Copy, type: ss, server: landing.example.com, port: 443}",
+			"- {name: transit-a, type: ss, server: transit.example.com, port: 443}",
+			"proxy-groups:",
+			"  - name: ♻️ 自动选择",
+			"    type: url-test",
+			"    url: https://www.gstatic.com/generate_204",
+			"    interval: 300",
+			"    proxies:",
+			"      - transit-a",
+			"  - name: 🇭🇰 香港节点",
+			"    type: url-test",
+			"    url: https://www.gstatic.com/generate_204",
+			"    interval: 300",
+			"    tolerance: 50",
+			"    proxies:",
+			"      - HK Landing",
+			"      - HK Landing Copy",
+			"      - transit-a",
+			"  - name: 🇺🇸 美国节点",
+			"    type: select",
+			"    proxies:",
+			"      - DIRECT",
+			"  - name: 🇯🇵 日本节点",
+			"    type: select",
+			"    proxies:",
+			"      - DIRECT",
+			"  - name: 🇸🇬 新加坡节点",
+			"    type: select",
+			"    proxies:",
+			"      - DIRECT",
+			"  - name: 🇼🇸 台湾节点",
+			"    type: select",
+			"    proxies:",
+			"      - DIRECT",
+			"  - name: 🇰🇷 韩国节点",
+			"    type: select",
+			"    proxies:",
+			"      - DIRECT",
+			"",
+		}, "\n"),
+		TemplateConfig: defaultRegionConfig,
+	}
+
+	rendered, err := RenderCompleteConfig(
+		Stage1Input{},
+		Stage2Snapshot{
+			Rows: []Stage2Row{
+				{
+					RowID:                 "hk-1",
+					SourceLandingNodeName: "HK Landing",
+					ProxyName:             "HK Landing",
+					Mode:                  "none",
+					Server:                "landing.example.com",
+				},
+				{
+					RowID:                 "hk-2",
+					SourceLandingNodeName: "HK Landing",
+					ProxyName:             "HK Landing Copy",
+					Mode:                  "none",
+					Server:                "landing.example.com",
+				},
+			},
+			ServerAggregationGroups: []ServerAggregationGroup{{
+				Server:       "landing.example.com",
+				Enabled:      true,
+				Strategy:     "url-test",
+				MemberRowIDs: []string{"hk-1", "hk-2"},
+			}},
+		},
+		fixtures,
+	)
+	if err != nil {
+		t.Fatalf("RenderCompleteConfig() error = %v", err)
+	}
+
+	for _, want := range []string{
+		"  - name: ♻️ 自动选择\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 300\n",
+		"  - name: 🇭🇰 香港节点\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 86400\n    tolerance: 50\n",
+		"  - name: 🇺🇸 美国节点\n    type: select\n    proxies:\n",
+		"  - name: landing.example.com\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 300\n",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered config is missing %q:\n%s", want, rendered)
+		}
+	}
+	if strings.Contains(rendered, "  - name: 🇺🇸 美国节点\n    type: select\n    interval:") {
+		t.Fatalf("select region group should not gain a probe interval:\n%s", rendered)
 	}
 }
 
@@ -410,8 +510,8 @@ func TestRenderCompleteConfig_AppliesSwitchOptimizationAndServerAggregation(t *t
 					ProxyName:             "HK Landing",
 					Mode:                  "chain",
 					TargetName:            &chainTarget,
-				
-					Server:                "landing.example.com",
+
+					Server: "landing.example.com",
 				},
 				{
 					RowID:                 "hk-2",
@@ -435,12 +535,13 @@ func TestRenderCompleteConfig_AppliesSwitchOptimizationAndServerAggregation(t *t
 
 	for _, want := range []string{
 		"  - name: 🇭🇰 香港节点",
-		"    interval: 300",
+		"    interval: 86400",
 		"    timeout: 1000",
 		"    max-failed-times: 1",
 		"    tolerance: 50",
 		"  - name: landing.example.com",
 		"    type: fallback",
+		"    url: https://example.com/original",
 		"    interval: 300",
 		"    timeout: 1000",
 		"    max-failed-times: 1",
@@ -592,9 +693,9 @@ func TestRenderCompleteConfig_StripsLandingFromNonRegionURLTestAndSmartGroups(t 
 				SourceLandingNodeName: "HK Landing",
 				ProxyName:             "HK Landing",
 				Mode:                  "none",
-			
-					Server:                "landing.example.com",
-				}},
+
+				Server: "landing.example.com",
+			}},
 		},
 		fixtures,
 	)
@@ -684,8 +785,8 @@ func TestRenderCompleteConfig_KeepsLandingMembersInManagedURLTestAggregation(t *
 					SourceLandingNodeName: "HK Landing",
 					ProxyName:             "HK Landing",
 					Mode:                  "none",
-				
-					Server:                "landing.example.com",
+
+					Server: "landing.example.com",
 				},
 				{
 					RowID:                 "hk-2",
@@ -711,7 +812,7 @@ func TestRenderCompleteConfig_KeepsLandingMembersInManagedURLTestAggregation(t *
 		strings.Contains(rendered, "  - name: 🇭🇰 香港节点\n    type: url-test\n    proxies:\n      - HK Landing Copy") {
 		t.Fatalf("region url-test group should strip all landing members:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "  - name: landing.example.com\n    type: url-test\n    url: https://cp.cloudflare.com/generate_204\n    interval: 300\n    timeout: 1000\n    max-failed-times: 1\n    proxies:\n      - HK Landing\n      - HK Landing Copy") {
+	if !strings.Contains(rendered, "  - name: landing.example.com\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 300\n    timeout: 1000\n    max-failed-times: 1\n    proxies:\n      - HK Landing\n      - HK Landing Copy") {
 		t.Fatalf("managed url-test aggregation must keep landing members:\n%s", rendered)
 	}
 }

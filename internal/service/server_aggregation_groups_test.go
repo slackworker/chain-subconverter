@@ -123,7 +123,7 @@ func TestAppendServerAggregationGroupsToCompleteConfigYAML_DeduplicatesMembersBy
 	expectedManagedGroupMembers := strings.Join([]string{
 		"  - name: landing.example.com",
 		"    type: fallback",
-		"    url: https://cp.cloudflare.com/generate_204",
+		"    url: https://www.gstatic.com/generate_204",
 		"    interval: 300",
 		"    timeout: 1000",
 		"    max-failed-times: 1",

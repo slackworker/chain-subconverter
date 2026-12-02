@@ -490,7 +490,7 @@ Pass 3 后不再对 landing `proxies[]` 做上述 YAML 补丁；landing instance
 - 只允许覆写当前快照引用到的既有 `proxy-groups`；不得为该能力新增新的策略组名
 - 覆写对象按 `targetName` 定位；最终该 instance 的 `dialer-proxy` 仍保持 `dialer-proxy: <targetName>`
 - 组成员列表沿用 `full-base pass` 与 `1.3` 出组后的结果，不因切换优化开关而重新展开成员
-- 切换优化仅统一写入 `timeout = 1000` 与 `max-failed-times = 1`；其余健康检查参数（含 `type`、`url`、`interval`、`lazy`、`tolerance` 等）保持模板 / full-base 原值
+- 切换优化仅统一写入 `timeout = 1000` 与 `max-failed-times = 1`；其余健康检查参数（含 `type`、`url`、`lazy`、`tolerance` 等）保持模板 / full-base 原值。地域组 `interval` 不由切换优化改写，见 `3.3.4`
 
 ### 3.3.2 server 聚合组追加（Pass 3 后）
 
@@ -501,7 +501,7 @@ Pass 3 后不再对 landing `proxies[]` 做上述 YAML 补丁；landing instance
 - `timeout = 1000`
 - `max-failed-times = 1`
 
-当 `strategy` 为 `fallback`、`url-test` 或 `load-balance` 时，还需写入与模板一致的基线健康检查字段：`url = https://cp.cloudflare.com/generate_204`、`interval = 300`；不写入 `lazy`、`tolerance` 等额外字段。`strategy = select` 时仅写入 `name`、`type` 与 `proxies`。
+当 `strategy` 为 `fallback`、`url-test` 或 `load-balance` 时，还需写入基线健康检查字段：`interval = 300`，以及 `url`。`url` 取同一份最终配置里、模板策略组已经写出的健康检查 `url` 中出现次数最多者（次数相同取文档中先出现的）；没有可用 `url` 时写入 `https://www.gstatic.com/generate_204`。不写入 `lazy`、`tolerance` 等额外字段。`strategy = select` 时仅写入 `name`、`type` 与 `proxies`。
 
 组 `type` 取快照中的 `strategy`（`fallback`、`url-test`、`select` 或 `load-balance`）。
 
@@ -525,6 +525,17 @@ Pass 3 后不再对 landing `proxies[]` 做上述 YAML 补丁；landing instance
 
 本步不修改聚合组自身的 `proxies`、不修改 `proxies[]` 节点定义、不回写 `chainTargets[]`；不修改 `type` 为 `select` 以外的策略组。
 
+### 3.3.4 地域组探测间隔（Pass 3 后）
+
+在 `1.3` 出组之后、`3.3.2` 追加聚合组之前，对本次有效模板已识别的地域策略组覆写探测间隔。与切换优化开关无关。
+
+- 仅 `type` 为 `url-test`、`fallback`、`load-balance` 或 `smart` 的地域组
+- 写入 `interval = 86400`（一天），覆盖模板 / full-base 原值；组上没有 `interval` 时补上
+- 不改 `type`、`url`、`lazy`、`tolerance`、`timeout`、`max-failed-times` 与成员
+- 非地域组（包括 `♻️ 自动选择`）保持模板原 `interval`
+- `select` 地域组不写 `interval`
+- `3.3.2` 追加的聚合组不在此步，其 `interval` 仍为 `300`
+
 ### 3.4 协议与端口限制
 
 - `modeWarnings.chain` 的规则见 `2.2`；端口转发仍只改 `server` 与 `port`
@@ -532,7 +543,7 @@ Pass 3 后不再对 landing `proxies[]` 做上述 YAML 补丁；landing instance
 ### 3.5 最终配置交付时机
 
 - 订阅打开/下载时即时生成 `completeConfig`
-- 流程：重跑 `pass1Discover` + `pass2Discover` → `applyEmoji` → `mergeManagedLanding` + `hostManagedTransit` → `pass3FullBase` → `1.3` 出组 → `3.3.1` 既有地域策略组覆写 → `3.3.2` server 聚合组追加 → `3.3.3` 聚合组注入 select 策略组 → 返回
+- 流程：重跑 `pass1Discover` + `pass2Discover` → `applyEmoji` → `mergeManagedLanding` + `hostManagedTransit` → `pass3FullBase` → `1.3` 出组 → `3.3.1` 既有地域策略组覆写 → `3.3.4` 地域组探测间隔 → `3.3.2` server 聚合组追加 → `3.3.3` 聚合组注入 select 策略组 → 返回
 - 任一必需步骤失败则订阅渲染失败
 
 ## 4. 共享通知生命周期
