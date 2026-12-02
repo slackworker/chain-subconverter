@@ -8,6 +8,48 @@
 
 ---
 
+## v3.3.0-beta.7
+
+**Tag:** `v3.3.0-beta.7`  
+**日期:** 2026-12-02  
+**镜像:** `ghcr.io/slackworker/chain-subconverter:beta-latest`（版本 tag 与 `beta-latest` 同期；对外部署建议固定 tag/digest）
+
+### 概述
+
+在 [v3.3.0-beta.6](#v330-beta6) 基础上：地域组健康检查改为一天一次，聚合组测速地址跟随模板策略组，避免同一批节点被两个组各测一轮。
+
+### 变更摘要
+
+- **地域组探测间隔**：模板已识别、且类型为 `url-test` / `fallback` / `load-balance` / `smart` 的地域组，`interval` 覆写为 `86400`。`♻️ 自动选择` 与聚合组保持原间隔（见 [04 §3.3.4](docs/spec/04-business-rules.md)）。
+- **聚合组测速地址**：不再写死 Cloudflare。使用同一份配置里模板策略组已有健康检查 `url` 中出现最多的那个；没有可用 `url` 时用 `https://www.gstatic.com/generate_204`（见 [04 §3.3.2](docs/spec/04-business-rules.md)）。
+
+### 测试
+
+- 2026-12-02：`go test ./...`、`cd web && npm run test`、`build:default`（及 `b1`/`b2`/`c1`/`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；本地 `mock-smoke` / `mock-full` 因 Docker Desktop 引擎未启动未跑，由 CI 覆盖；digest 与第三方部署待 record
+- 第三方部署：待软路由 `real-smoke` + `real-full`
+- 镜像：待 `docker-publish`
+
+### 自部署
+
+将 `APP_IMAGE` 设为：
+
+```bash
+APP_IMAGE="ghcr.io/slackworker/chain-subconverter:beta-latest"
+# 或固定版本（镜像 tag 无 v 前缀）
+APP_IMAGE="ghcr.io/slackworker/chain-subconverter:3.3.0-beta.7"
+```
+
+### 从 v3.3.0-beta.6 升级
+
+1. 拉取新镜像并重启 Compose；短链数据卷可保留。无需改 compose 默认 env。
+2. 行为兼容：长链仍为 `v=5`；已生成链接无需重发。客户端重新拉取订阅后，地域组间隔与聚合组测速地址按新规则生效。
+
+### Beta 说明
+
+仍属预发布；本轮发版仅更新 `beta` 分支；镜像通过 `v3.3.0-beta.7` tag 发布流程产出（含 `beta-latest`），**不同步 `main`**。
+
+---
+
 ## v3.3.0-beta.6
 
 **Tag:** `v3.3.0-beta.6`  
