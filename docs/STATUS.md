@@ -1,12 +1,12 @@
 # 项目状态
 
-> 最近更新：2026-12-03 · **3.3 Beta 线** 最新 tag [`v3.3.0-beta.7`](../RELEASES.md#v330-beta7) · **dev** 日常集成 · **beta** 预发布收口 · **main** 止于 [`v3.0.0-beta.4`](../RELEASES.md#v300-beta4)（**尚无 v3.0 正式版 / GA**）
+> 最近更新：2026-12-03 · **3.3 Beta 线** 最新 tag [`v3.3.0-beta.8`](../RELEASES.md#v330-beta8) · **dev** 日常集成 · **beta** 预发布收口 · **main** 止于 [`v3.0.0-beta.4`](../RELEASES.md#v300-beta4)（**尚无 v3.0 正式版 / GA**）
 
 **唯一**状态快照：维护期结论、backlog、最近验证。阶段见 [ROADMAP.md](ROADMAP.md)；完整更新步骤见 [testing/runbook.md](testing/runbook.md)。
 
 ## 当前结论
 
-- **3.3 Beta 线最新 tag**：[`v3.3.0-beta.7`](../RELEASES.md#v330-beta7)（相对 beta.6：地域组健康检查 `interval` 为 `86400`，聚合组测速 `url` 跟随模板；Beta 发版不同步 `main`）
+- **3.3 Beta 线最新 tag**：[`v3.3.0-beta.8`](../RELEASES.md#v330-beta8)（相对 beta.7：链式聚合组健康检查 `timeout` 为 `2000`；Beta 发版不同步 `main`）
 - **3.2 Beta 线**：止于 [`v3.2.0-beta.3`](../RELEASES.md#v320-beta3)
 - **3.1 Beta 线**：[`v3.1.0-beta.1`](../RELEASES.md#v310-beta1)（止于 beta.1）
 - **3.0 Beta 线**：[`v3.0.0-beta.1`](../RELEASES.md#v300-beta1) … [`v3.0.0-beta.4`](../RELEASES.md#v300-beta4)（止于 beta.4）
@@ -63,4 +63,4 @@
 | 类别 | 摘要 |
 |------|------|
 | **第三方部署** | 2026-12-02：软路由 vps-01 固定 `3.3.0-beta.7` @ `282d62b` **real-smoke + real-full 通过**；vps-02 / Koyeb 仍为 `v3.3.0-beta.5` — 见 [third-party-deployments.md](testing/third-party-deployments.md) |
-| **本地自动化基线** | 2026-12-02：`go test ./...`、`npm run test`、`build:default`（及 `b1`–`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；`mock-smoke`/`mock-full` 与 `dev` CI @ `282d62b` **通过**；见 [runbook.md](testing/runbook.md) |
+| **本地自动化基线** | 2026-12-03：`go test ./...`、`npm run test`、`build:default`（及 `b1`–`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；`mock-smoke`/`mock-full` 待本轮 CI；见 [runbook.md](testing/runbook.md) |

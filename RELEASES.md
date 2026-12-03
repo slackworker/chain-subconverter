@@ -8,6 +8,48 @@
 
 ---
 
+## v3.3.0-beta.8
+
+**Tag:** `v3.3.0-beta.8`  
+**日期:** 2026-12-03  
+**镜像:** `ghcr.io/slackworker/chain-subconverter:beta-latest`（版本 tag 与 `beta-latest` 同期；对外部署建议固定 tag/digest）
+
+### 概述
+
+在 [v3.3.0-beta.7](#v330-beta7) 基础上：链式代理聚合组的健康检查 `timeout` 从 `1000` 放宽到 `2000`，避免 Unify Delay 下首轮握手把大约 200ms 以上的节点整段判成超时。
+
+### 变更摘要
+
+- **聚合组超时**：`fallback` / `url-test` / `load-balance` 聚合组写入 `timeout = 2000`，`max-failed-times` 仍为 `1`，`interval` 仍为 `300`（见 [04 §3.3.2](docs/spec/04-business-rules.md)）。
+- **地域组切换优化**：既有地域组覆写仍是 `timeout = 1000`，本轮不改。
+
+### 测试
+
+- 2026-12-03：`go test ./...`、`cd web && npm run test`、`build:default`（及 `b1`/`b2`/`c1`/`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；`mock-smoke` / `mock-full` 由 CI 覆盖；digest 与第三方部署待 record
+- 第三方部署：待软路由 `real-smoke` + `real-full`
+- 镜像：待 `docker-publish`
+
+### 自部署
+
+将 `APP_IMAGE` 设为：
+
+```bash
+APP_IMAGE="ghcr.io/slackworker/chain-subconverter:beta-latest"
+# 或固定版本（镜像 tag 无 v 前缀）
+APP_IMAGE="ghcr.io/slackworker/chain-subconverter:3.3.0-beta.8"
+```
+
+### 从 v3.3.0-beta.7 升级
+
+1. 拉取新镜像并重启 Compose；短链数据卷可保留。无需改 compose 默认 env。
+2. 行为兼容：长链仍为 `v=5`；已生成链接无需重发。客户端重新拉取订阅后，聚合组健康检查超时按 `2000` 生效。
+
+### Beta 说明
+
+仍属预发布；本轮发版仅更新 `beta` 分支；镜像通过 `v3.3.0-beta.8` tag 发布流程产出（含 `beta-latest`），**不同步 `main`**。
+
+---
+
 ## v3.3.0-beta.7
 
 **Tag:** `v3.3.0-beta.7`  
