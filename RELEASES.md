@@ -25,9 +25,9 @@
 
 ### 测试
 
-- 2026-12-03：`go test ./...`、`cd web && npm run test`、`build:default`（及 `b1`/`b2`/`c1`/`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；`mock-smoke` / `mock-full` 由 CI 覆盖；digest 与第三方部署待 record
-- 第三方部署：待软路由 `real-smoke` + `real-full`
-- 镜像：待 `docker-publish`
+- 2026-12-03：`go test ./...`、`cd web && npm run test`、`build:default`（及 `b1`/`b2`/`c1`/`c2`）、`docker compose -f deploy/docker-compose.yml config` **通过**；`mock-smoke` / `mock-full` 由 `dev` 与 `beta` CI @ `75dd602` **通过**
+- 第三方部署：2026-12-03 软路由 vps-01 固定镜像 `3.3.0-beta.8` @ `75dd602`（digest `sha256:450d9577…`）**real-smoke + real-full 通过**。vps-02 与 Koyeb 本轮未更新，仍为 `v3.3.0-beta.5` — 见 [third-party-deployments.md](docs/testing/third-party-deployments.md)
+- 镜像：`3.3.0-beta.8` / `beta-latest` digest `sha256:450d9577e8750cdf4cb8207185efd1e4a4351512f21337cf0ce4d37d4fdd87d0`
 
 ### 自部署
 
