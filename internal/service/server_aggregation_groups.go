@@ -11,7 +11,7 @@ import (
 const (
 	templateHealthCheckURLFallback       = "https://www.gstatic.com/generate_204"
 	serverAggregationGroupInterval       = "300"
-	serverAggregationGroupTimeout        = "1000"
+	serverAggregationGroupTimeout        = "2000"
 	serverAggregationGroupMaxFailedTimes = "1"
 )
 

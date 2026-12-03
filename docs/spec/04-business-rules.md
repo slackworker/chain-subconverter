@@ -498,8 +498,10 @@ Pass 3 后不再对 landing `proxies[]` 做上述 YAML 补丁；landing instance
 
 每条追加组固定写入以下受管快速判错参数：
 
-- `timeout = 1000`
+- `timeout = 2000`
 - `max-failed-times = 1`
+
+`timeout` 取 `2000`，是为链式节点留出首轮握手时间。客户端开启 Unify Delay 时，测速先建连、再取第二轮延迟；三段握手叠加上去后，真实延迟大约 200ms 以上的节点在 `1000` 下会被整段判成超时。
 
 当 `strategy` 为 `fallback`、`url-test` 或 `load-balance` 时，还需写入基线健康检查字段：`interval = 300`，以及 `url`。`url` 取同一份最终配置里、模板策略组已经写出的健康检查 `url` 中出现次数最多者（次数相同取文档中先出现的）；没有可用 `url` 时写入 `https://www.gstatic.com/generate_204`。不写入 `lazy`、`tolerance` 等额外字段。`strategy = select` 时仅写入 `name`、`type` 与 `proxies`。
 

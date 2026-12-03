@@ -1094,7 +1094,7 @@ proxy-groups:
     type: fallback
     url: https://cp.cloudflare.com/generate_204
     interval: 300
-    timeout: 1000
+    timeout: 2000
     max-failed-times: 1
     proxies:
       - 🇸🇬 Alpha-Reality-SG 2
