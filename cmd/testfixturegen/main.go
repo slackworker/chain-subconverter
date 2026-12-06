@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -152,14 +153,30 @@ func writeStage1Outputs(ctx context.Context, scenario testfixtures.Stage1Scenari
 		if _, ok := trackedStage1OutputArtifacts[file.RelativePath]; !ok {
 			continue
 		}
+		content := file.Content
+		switch file.RelativePath {
+		case "stage1/output/full-base.url.txt":
+			content = ensureTrailingNewline(result.FullBase.RequestURL)
+		case "stage1/output/full-base.yaml":
+			content = ensureTrailingNewline(result.FullBase.YAML)
+		}
 		outputPath := filepath.Join(scenarioDir, filepath.FromSlash(file.RelativePath))
 		if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", filepath.Dir(outputPath), err)
 		}
-		if err := os.WriteFile(outputPath, []byte(file.Content), 0o644); err != nil {
+		if err := os.WriteFile(outputPath, []byte(content), 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", outputPath, err)
 		}
 		fmt.Println(outputPath)
+	}
+	stage2InitRows, foundStage2InitRows, err := stage2InitRowsFromBundle(bundle.Files)
+	if err != nil {
+		return fmt.Errorf("parse stage1 convert response for %s: %w", scenario.ScenarioID, err)
+	}
+	if foundStage2InitRows {
+		if err := rewriteStage2SnapshotSourceLandingNames(scenarioDir, stage2InitRows); err != nil {
+			return fmt.Errorf("rewrite stage2 snapshot source landing names for %s: %w", scenario.ScenarioID, err)
+		}
 	}
 
 	return nil
@@ -331,6 +348,54 @@ func stage1LiveTransitRawText(scenario testfixtures.Stage1Scenario) (string, err
 	return strings.Join(sections, "\n"), nil
 }
 
+func stage2InitRowsFromBundle(files []review.FileArtifact) ([]service.Stage2CatalogSource, bool, error) {
+	for _, file := range files {
+		if file.RelativePath != "stage1/output/stage1-convert.response.json" {
+			continue
+		}
+		var response service.Stage1ConvertResponse
+		if err := json.Unmarshal([]byte(file.Content), &response); err != nil {
+			return nil, false, err
+		}
+		sources := make([]service.Stage2CatalogSource, 0)
+		for _, server := range response.Stage2.Catalog.Servers {
+			sources = append(sources, server.Sources...)
+		}
+		return sources, true, nil
+	}
+	return nil, false, nil
+}
+
+func rewriteStage2SnapshotSourceLandingNames(scenarioDir string, stage2InitRows []service.Stage2CatalogSource) error {
+	snapshotPath := filepath.Join(scenarioDir, "stage2", "input", review.Stage2SnapshotFileName)
+	snapshotData, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var fixture service.Stage2SnapshotFixture
+	if err := json.Unmarshal(snapshotData, &fixture); err != nil {
+		return err
+	}
+
+	if !normalizeStage2SnapshotSourceLandingNames(&fixture.Stage2Snapshot, stage2InitRows) {
+		return nil
+	}
+
+	rendered, err := json.MarshalIndent(fixture, "", "  ")
+	if err != nil {
+		return err
+	}
+	rendered = append(rendered, '\n')
+	if err := os.WriteFile(snapshotPath, rendered, 0o644); err != nil {
+		return err
+	}
+	fmt.Println(snapshotPath)
+	return nil
+}
+
 func stage1LiveFixtureHosts(rawHost string) []string {
 	trimmedHost := strings.TrimSpace(rawHost)
 	if trimmedHost != "" && !strings.EqualFold(trimmedHost, "auto") {
@@ -428,6 +493,14 @@ func (source *reviewFixtureSource) Convert(_ context.Context, _ subconverter.Req
 	return source.result, nil
 }
 
+func (source *reviewFixtureSource) ConvertWithPlan(_ context.Context, _ subconverter.Request, plan subconverter.ConvertPlan) (subconverter.ThreePassResult, error) {
+	result := source.result
+	if !plan.IncludeFullBase {
+		result.FullBase = subconverter.PassResult{}
+	}
+	return result, nil
+}
+
 func (source *reviewFixtureSource) PrepareConversion(_ context.Context, stage1Input service.Stage1Input) (service.PreparedConversion, error) {
 	normalized := service.NormalizeStage1Input(stage1Input)
 	return service.PreparedConversion{
@@ -447,6 +520,15 @@ func (source *reviewFixtureSource) PrepareConversion(_ context.Context, stage1In
 		EffectiveTemplateURL: source.effectiveTemplateURL,
 		ManagedTemplateURL:   source.managedTemplateURL,
 	}, nil
+}
+
+func (source *reviewFixtureSource) RenderManagedPass3(_ context.Context, _ service.PreparedConversion, managedLandingYAML string, managedTransitProxiesYAML string) (string, error) {
+	return service.SynthesizeManagedPass3FullBaseYAML(
+		source.result.FullBase.YAML,
+		source.result.LandingDiscovery.YAML,
+		managedLandingYAML,
+		managedTransitProxiesYAML,
+	)
 }
 
 func loadThreePassResultFromDirectory(fixtureDir string) (subconverter.ThreePassResult, error) {

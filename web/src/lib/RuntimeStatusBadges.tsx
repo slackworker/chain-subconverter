@@ -93,13 +93,15 @@ export function resolveStorageBadgeState(used: number, capacity: number): Storag
 	return "ok";
 }
 
+const SUBCONVERTER_LATENCY_WARN_MS = 10;
+
 export function resolveSubconverterBadgeState(
 	subconverter: RuntimeStatusResponse["subconverter"],
 ): BadgeState {
 	if (!subconverter.healthy) {
 		return "error";
 	}
-	if (subconverter.networkScope === "cross_network") {
+	if (subconverter.latencyMs !== undefined && subconverter.latencyMs > SUBCONVERTER_LATENCY_WARN_MS) {
 		return "warn";
 	}
 	return "ok";
@@ -128,7 +130,8 @@ function shortRevision(revision: string | undefined): string | undefined {
 	if (!revision) {
 		return undefined;
 	}
-	return revision.slice(0, 12);
+	// 与 IDE Source Control Graph 默认短 hash（7 位）对齐。
+	return revision.slice(0, 7);
 }
 
 function formatAppTooltip(status: RuntimeStatusResponse, locale: Locale): string {

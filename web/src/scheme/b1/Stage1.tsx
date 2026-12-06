@@ -23,7 +23,7 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 	const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
 	const [portForwardDraftTags, setPortForwardDraftTags] = useState<string[] | null>(null);
 
-	const { state, updateStage1Input, isConverting, isConflictReadonly } = workflow;
+	const { state, updateStage1Input, isConverting } = workflow;
 	const stage1Input = state.stage1Input;
 	const copy = LOCALES[locale];
 
@@ -62,20 +62,7 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 		setPortForwardDraftTags(null);
 	};
 
-	const handleToggleEnablePortForward = () => {
-		const nextState = !stage1Input.advancedOptions.enablePortForward;
-		updateStage1Input(curr => ({
-			...curr,
-			forwardRelayItems: nextState ? curr.forwardRelayItems : [],
-			advancedOptions: {
-				...curr.advancedOptions,
-				enablePortForward: nextState
-			}
-		}));
-		setPortForwardDraftTags(null);
-	};
-
-	const defaultTemplateURL = runtimeConfig?.defaultTemplateURL || "https://raw.githubusercontent.com/Aethersailor/Custom_OpenClash_Rules/refs/heads/main/cfg/Custom_Clash.ini";
+	const defaultTemplateURL = runtimeConfig?.defaultTemplateURL?.trim() || "";
 	const currentTemplateURL = stage1Input.advancedOptions.config ?? "";
 
 	const handleResetTemplateURL = () => {
@@ -115,7 +102,6 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 							<button
 								type="button"
 								onClick={() => setIsSocks5Open(true)}
-								disabled={isConflictReadonly}
 								className={accentLink()}
 							>
 								{copy.addSocks5}
@@ -124,7 +110,6 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 						value={stage1Input.landingRawText}
 						onChange={(next) => updateStage1Input((current) => ({ ...current, landingRawText: next }))}
 						placeholder={copy.landingPlaceholder}
-						disabled={isConflictReadonly}
 						hasError={workflow.getStage1FieldErrors("landingRawText").length > 0}
 						errorText={workflow.getStage1FieldErrors("landingRawText")[0]?.message}
 					/>
@@ -136,25 +121,21 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 						colorMode={colorMode}
 						label={copy.transitInfo}
 						labelAction={
-							stage1Input.advancedOptions.enablePortForward ? (
-								<button
-									type="button"
-									onClick={handleOpenPortForward}
-									disabled={isConflictReadonly}
-									className={accentLink()}
-								>
-									{copy.addPortForward}
-								</button>
-							) : null
+							<button
+								type="button"
+								onClick={handleOpenPortForward}
+								className={accentLink()}
+							>
+								{copy.addPortForward}
+							</button>
 						}
 						value={stage1Input.transitRawText}
 						onChange={(next) => updateStage1Input((current) => ({ ...current, transitRawText: next }))}
 						placeholder={copy.transitPlaceholder}
-						disabled={isConflictReadonly}
 						hasError={workflow.getStage1FieldErrors("transitRawText").length > 0}
 						errorText={workflow.getStage1FieldErrors("transitRawText")[0]?.message}
 						bottomContent={
-							stage1Input.advancedOptions.enablePortForward && stage1Input.forwardRelayItems.length > 0 ? (
+							stage1Input.forwardRelayItems.length > 0 ? (
 								<ul className={tagListShell(colorMode)} aria-label={copy.portForwardTags}>
 									{stage1Input.forwardRelayItems.map((item: string, index: number) => (
 										<li
@@ -199,14 +180,13 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 								<input 
 									className={`flex-1 border rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 transition-all ${isDark ? "bg-zinc-950 border-zinc-800 text-zinc-200 focus:border-indigo-500/50" : "bg-white border-slate-200 text-slate-800 focus:border-indigo-500/50"}`}
 									placeholder={copy.templatePlaceholder}
-									disabled={isConflictReadonly}
 									value={stage1Input.advancedOptions.config ?? ""}
 									onChange={e => updateStage1Input(c => ({ ...c, advancedOptions: { ...c.advancedOptions, config: e.target.value || null } }))}
 								/>
 								<button
 									type="button"
 									onClick={handleResetTemplateURL}
-									disabled={currentTemplateURL.trim() === defaultTemplateURL.trim() || isConflictReadonly}
+									disabled={defaultTemplateURL === "" || currentTemplateURL.trim() === defaultTemplateURL.trim()}
 									className={`px-3.5 py-2.5 rounded-lg border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${isDark ? "border-zinc-800 hover:border-zinc-700 bg-zinc-900 disabled:opacity-40 text-zinc-300" : "border-slate-200 hover:border-slate-300 bg-slate-100 disabled:opacity-40 text-slate-700"}`}
 									title={copy.templateResetDefault}
 								>
@@ -247,7 +227,6 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 								<div className="relative flex items-center justify-center">
 									<input type="checkbox" className={`peer appearance-none w-5 h-5 border rounded transition-colors cursor-pointer disabled:opacity-50 checked:bg-indigo-600 checked:border-indigo-500 ${isDark ? "border-zinc-700 bg-zinc-950" : "border-slate-300 bg-white"}`}
 										checked={stage1Input.advancedOptions.emoji ?? false}
-										disabled={isConflictReadonly}
 										onChange={e => updateStage1Input(c => ({ ...c, advancedOptions: { ...c.advancedOptions, emoji: e.target.checked || null } }))}
 									/>
 									<svg className="absolute w-3 h-3 text-white pointer-events-none opacity-0 peer-checked:opacity-100" viewBox="0 0 14 10" fill="none"><path d="M1 5L4.5 8.5L13 1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -259,7 +238,6 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 								<div className="relative flex items-center justify-center">
 									<input type="checkbox" className={`peer appearance-none w-5 h-5 border rounded transition-colors cursor-pointer disabled:opacity-50 checked:bg-indigo-600 checked:border-indigo-500 ${isDark ? "border-zinc-700 bg-zinc-950" : "border-slate-300 bg-white"}`}
 										checked={stage1Input.advancedOptions.udp ?? false}
-										disabled={isConflictReadonly}
 										onChange={e => updateStage1Input(c => ({ ...c, advancedOptions: { ...c.advancedOptions, udp: e.target.checked || null } }))}
 									/>
 									<svg className="absolute w-3 h-3 text-white pointer-events-none opacity-0 peer-checked:opacity-100" viewBox="0 0 14 10" fill="none"><path d="M1 5L4.5 8.5L13 1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -271,29 +249,11 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 								<div className="relative flex items-center justify-center">
 									<input type="checkbox" className={`peer appearance-none w-5 h-5 border rounded transition-colors cursor-pointer disabled:opacity-50 checked:bg-indigo-600 checked:border-indigo-500 ${isDark ? "border-zinc-700 bg-zinc-950" : "border-slate-300 bg-white"}`}
 										checked={stage1Input.advancedOptions.skipCertVerify ?? false}
-										disabled={isConflictReadonly}
 										onChange={e => updateStage1Input(c => ({ ...c, advancedOptions: { ...c.advancedOptions, skipCertVerify: e.target.checked || null } }))}
 									/>
 									<svg className="absolute w-3 h-3 text-white pointer-events-none opacity-0 peer-checked:opacity-100" viewBox="0 0 14 10" fill="none"><path d="M1 5L4.5 8.5L13 1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
 								</div>
 								<span className={`text-sm font-medium group-hover:text-indigo-400 transition-colors ${isDark ? "text-zinc-300" : "text-slate-700"}`}>{copy.skipCertVerify}</span>
-							</label>
-
-							<div className={`w-px mx-2 ${isDark ? "bg-zinc-800" : "bg-slate-200"}`} />
-
-							<label className="flex items-center gap-2 cursor-pointer group">
-								<div className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${stage1Input.advancedOptions.enablePortForward ? "bg-indigo-600" : isDark ? "bg-zinc-700" : "bg-slate-300"}`}>
-									<span className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${stage1Input.advancedOptions.enablePortForward ? 'translate-x-5' : 'translate-x-1'}`} />
-									<input 
-										type="checkbox" 
-										className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
-										checked={stage1Input.advancedOptions.enablePortForward}
-										disabled={isConflictReadonly}
-										onChange={handleToggleEnablePortForward}
-										aria-label={copy.enablePortForward}
-									/>
-								</div>
-								<span className={`text-sm font-medium group-hover:text-indigo-400 transition-colors ${isDark ? "text-zinc-300" : "text-slate-700"}`}>{copy.enablePortForward}</span>
 							</label>
 						</div>
 					</div>
@@ -303,7 +263,7 @@ export function Stage1({ workflow, locale, colorMode, runtimeConfig }: Stage1Pro
 			<div className="flex justify-end pt-2">
 				<button 
 					onClick={() => workflow.handleStage1Convert()}
-					disabled={isConverting || isConflictReadonly || (stage1Input.landingRawText.trim() === "" && stage1Input.transitRawText.trim() === "")}
+					disabled={isConverting || (stage1Input.landingRawText.trim() === "" && stage1Input.transitRawText.trim() === "")}
 					className="px-6 py-3 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.98] text-white rounded-xl font-bold shadow-lg shadow-indigo-500/20 disabled:opacity-50 disabled:shadow-none transition-all flex items-center justify-center min-w-[140px]"
 				>
 					{isConverting ? (

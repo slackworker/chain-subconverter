@@ -110,7 +110,7 @@ describe("RuntimeStatusBadges", () => {
 		expect(mockGetRuntimeStatus).toHaveBeenCalledWith(false);
 		expect(container.textContent).toContain("Chain Subconverter - v1.2.3 © 2026");
 		expect(credit.title).toBe(
-			"Release tag: v1.2.3 · Image tag: beta-latest · Revision: 86922c3deadb · Image digest: sha256:eeff0ea63c5d5f23e3605e69486922af7b75fe02ce3ae3abe7af906605ed3c24",
+			"Release tag: v1.2.3 · Image tag: beta-latest · Revision: 86922c3 · Image digest: sha256:eeff0ea63c5d5f23e3605e69486922af7b75fe02ce3ae3abe7af906605ed3c24",
 		);
 		expect(credit.title).not.toContain("SHA:");
 		expect(container.textContent).toContain("42ms");
@@ -147,7 +147,7 @@ describe("RuntimeStatusBadges", () => {
 			throw new Error("footer credit element not found");
 		}
 
-		expect(credit.title).toBe("Release tag: v1.2.3 · Image tag: beta-latest · Revision: 86922c3deadb");
+		expect(credit.title).toBe("Release tag: v1.2.3 · Image tag: beta-latest · Revision: 86922c3");
 	});
 
 	it("keeps footer credit unchanged before runtime status is loaded", () => {
@@ -186,9 +186,9 @@ describe("RuntimeStatusBadges", () => {
 		expect(container.textContent).toContain("126ms");
 	});
 
-	it("shows ok subconverter badge for internal deployments", async () => {
+	it("shows ok subconverter badge when latency is 10ms or less", async () => {
 		mockGetRuntimeStatus.mockResolvedValueOnce(
-			buildStatus({ subconverter: { healthy: true, networkScope: "internal", latencyMs: 15 } }),
+			buildStatus({ subconverter: { healthy: true, networkScope: "internal", latencyMs: 8 } }),
 		);
 
 		const container = renderBadges({ locale: "zh" });
@@ -200,7 +200,7 @@ describe("RuntimeStatusBadges", () => {
 		expect(subconverterBadge?.getAttribute("title")).toContain("内部网络");
 	});
 
-	it("shows warn subconverter badge for cross-network deployments", async () => {
+	it("shows warn subconverter badge when latency exceeds 10ms", async () => {
 		mockGetRuntimeStatus.mockResolvedValueOnce(
 			buildStatus({ subconverter: { healthy: true, networkScope: "cross_network", latencyMs: 88 } }),
 		);
@@ -277,11 +277,19 @@ describe("resolveStorageBadgeState", () => {
 });
 
 describe("resolveSubconverterBadgeState", () => {
-	it("maps internal, cross-network, and unavailable states", () => {
-		expect(resolveSubconverterBadgeState(buildStatus().subconverter)).toBe("ok");
+	it("maps latency thresholds and unavailable states", () => {
+		expect(resolveSubconverterBadgeState(buildStatus().subconverter)).toBe("warn");
 		expect(
-			resolveSubconverterBadgeState(buildStatus({ subconverter: { networkScope: "cross_network" } }).subconverter),
-		).toBe("warn");
+			resolveSubconverterBadgeState(buildStatus({ subconverter: { latencyMs: 10 } }).subconverter),
+		).toBe("ok");
+		expect(
+			resolveSubconverterBadgeState(buildStatus({ subconverter: { latencyMs: 5 } }).subconverter),
+		).toBe("ok");
+		expect(
+			resolveSubconverterBadgeState(
+				buildStatus({ subconverter: { networkScope: "cross_network", latencyMs: 5 } }).subconverter,
+			),
+		).toBe("ok");
 		expect(
 			resolveSubconverterBadgeState(buildStatus({ subconverter: { healthy: false } }).subconverter),
 		).toBe("error");

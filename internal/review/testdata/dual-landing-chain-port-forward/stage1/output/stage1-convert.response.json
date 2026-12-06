@@ -1,226 +1,288 @@
 {
-  "stage2Init": {
-    "availableModes": [
-      "none",
-      "chain",
-      "port_forward"
-    ],
-    "chainTargets": [
-      {
-        "name": "🇭🇰 香港节点",
-        "kind": "proxy-groups"
-      },
-      {
-        "name": "🇺🇸 美国节点",
-        "kind": "proxy-groups"
-      },
-      {
-        "name": "🇯🇵 日本节点",
-        "kind": "proxy-groups"
-      },
-      {
-        "name": "🇸🇬 新加坡节点",
-        "kind": "proxy-groups"
-      },
-      {
-        "name": "🇼🇸 台湾节点",
-        "kind": "proxy-groups"
-      },
-      {
-        "name": "🇰🇷 韩国节点",
-        "kind": "proxy-groups"
-      },
-      {
-        "name": "🇭🇰 Transit-A-HongKong-SS-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇯🇵 Transit-A-Japan-Trojan-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇺🇸 Transit-A-UnitedStates-VLESS-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇸🇬 Transit-A-Singapore-Hysteria2-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇨🇳 Transit-A-Taiwan-TUIC-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇰🇷 Transit-A-Korea-AnyTLS-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇺🇸 Transit-A-UnitedStates-SSR-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇯🇵 Transit-A-Japan-SS-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇨🇳 Transit-A-Taiwan-Hysteria2-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇭🇰 Transit-B-HongKong-SS-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇯🇵 Transit-B-Japan-Trojan-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇸🇬 Transit-B-Singapore-VLESS-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇺🇸 Transit-B-UnitedStates-Hysteria2-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇰🇷 Transit-B-Korea-TUIC-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇨🇳 Transit-B-Taiwan-AnyTLS-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇭🇰 Transit-B-HongKong-SSR-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇺🇸 Transit-B-UnitedStates-Trojan-01",
-        "kind": "proxies"
-      },
-      {
-        "name": "🇸🇬 Transit-B-Singapore-SS-01",
-        "kind": "proxies"
-      }
-    ],
-    "forwardRelays": [
-      {
-        "name": "relay-a.example.com:7443"
-      },
-      {
-        "name": "relay-b.example.com:8443"
-      }
-    ],
-    "rows": [
-      {
-        "rowId": "🇭🇰 Alpha-SS-HK",
-        "sourceLandingNodeName": "🇭🇰 Alpha-SS-HK",
-        "proxyName": "🇭🇰 Alpha-SS-HK",
-        "landingNodeName": "🇭🇰 Alpha-SS-HK",
-        "landingNodeType": "SS",
-        "mode": "chain",
-        "targetName": "🇭🇰 香港节点"
-      },
-      {
-        "rowId": "🇭🇰 Alpha-Reality-HK-PortForward",
-        "sourceLandingNodeName": "🇭🇰 Alpha-Reality-HK-PortForward",
-        "proxyName": "🇭🇰 Alpha-Reality-HK-PortForward",
-        "landingNodeName": "🇭🇰 Alpha-Reality-HK-PortForward",
-        "landingNodeType": "Reality",
-        "mode": "chain",
-        "targetName": "🇭🇰 香港节点",
-        "modeWarnings": {
-          "chain": {
-            "reasonCode": "DISCOURAGED_BY_LANDING_PROTOCOL",
-            "reasonText": "落地节点若无特殊需求勿选 UDP 类（Hy2/TUIC/WireGuard）与 TLS 伪装（Reality/ShadowTLS），订阅可能无法贯通；建议 SS（AEAD）或 VMess"
-          }
+  "stage2": {
+    "catalog": {
+      "availableModes": [
+        "none",
+        "chain",
+        "port_forward"
+      ],
+      "chainTargets": [
+        {
+          "name": "🇭🇰 香港节点",
+          "kind": "proxy-groups"
+        },
+        {
+          "name": "🇺🇸 美国节点",
+          "kind": "proxy-groups"
+        },
+        {
+          "name": "🇯🇵 日本节点",
+          "kind": "proxy-groups"
+        },
+        {
+          "name": "🇸🇬 新加坡节点",
+          "kind": "proxy-groups"
+        },
+        {
+          "name": "🇼🇸 台湾节点",
+          "kind": "proxy-groups"
+        },
+        {
+          "name": "🇰🇷 韩国节点",
+          "kind": "proxy-groups"
+        },
+        {
+          "name": "🇭🇰 Transit-A-HongKong-SS-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇯🇵 Transit-A-Japan-Trojan-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇺🇸 Transit-A-UnitedStates-VLESS-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇸🇬 Transit-A-Singapore-Hysteria2-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇼🇸 Transit-A-Taiwan-TUIC-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇰🇷 Transit-A-Korea-AnyTLS-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇭🇰 hk-a-02.example.test:443",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇺🇸 Transit-A-UnitedStates-SSR-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇯🇵 Transit-A-Japan-SS-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇼🇸 Transit-A-Taiwan-Hysteria2-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇭🇰 Transit-B-HongKong-SS-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇯🇵 Transit-B-Japan-Trojan-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇸🇬 Transit-B-Singapore-VLESS-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇺🇸 Transit-B-UnitedStates-Hysteria2-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇰🇷 Transit-B-Korea-TUIC-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇼🇸 Transit-B-Taiwan-AnyTLS-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇯🇵 jp-b-02.example.test:443",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇭🇰 Transit-B-HongKong-SSR-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇺🇸 Transit-B-UnitedStates-Trojan-01",
+          "kind": "proxies"
+        },
+        {
+          "name": "🇸🇬 Transit-B-Singapore-SS-01",
+          "kind": "proxies"
         }
-      },
-      {
-        "rowId": "🇭🇰 Alpha-Reality-HK-Direct",
-        "sourceLandingNodeName": "🇭🇰 Alpha-Reality-HK-Direct",
-        "proxyName": "🇭🇰 Alpha-Reality-HK-Direct",
-        "landingNodeName": "🇭🇰 Alpha-Reality-HK-Direct",
-        "landingNodeType": "Reality",
-        "mode": "chain",
-        "targetName": "🇭🇰 香港节点",
-        "modeWarnings": {
-          "chain": {
-            "reasonCode": "DISCOURAGED_BY_LANDING_PROTOCOL",
-            "reasonText": "落地节点若无特殊需求勿选 UDP 类（Hy2/TUIC/WireGuard）与 TLS 伪装（Reality/ShadowTLS），订阅可能无法贯通；建议 SS（AEAD）或 VMess"
-          }
+      ],
+      "forwardRelays": [
+        {
+          "name": "relay-a.example.com:7443"
+        },
+        {
+          "name": "relay-b.example.com:8443"
         }
-      },
-      {
-        "rowId": "🇯🇵 Beta-SS-JP",
-        "sourceLandingNodeName": "🇯🇵 Beta-SS-JP",
-        "proxyName": "🇯🇵 Beta-SS-JP",
-        "landingNodeName": "🇯🇵 Beta-SS-JP",
-        "landingNodeType": "SS",
-        "mode": "chain",
-        "targetName": "🇯🇵 日本节点"
-      },
-      {
-        "rowId": "🇯🇵 Beta-Reality-JP-PortForward",
-        "sourceLandingNodeName": "🇯🇵 Beta-Reality-JP-PortForward",
-        "proxyName": "🇯🇵 Beta-Reality-JP-PortForward",
-        "landingNodeName": "🇯🇵 Beta-Reality-JP-PortForward",
-        "landingNodeType": "Reality",
-        "mode": "chain",
-        "targetName": "🇯🇵 日本节点",
-        "modeWarnings": {
-          "chain": {
-            "reasonCode": "DISCOURAGED_BY_LANDING_PROTOCOL",
-            "reasonText": "落地节点若无特殊需求勿选 UDP 类（Hy2/TUIC/WireGuard）与 TLS 伪装（Reality/ShadowTLS），订阅可能无法贯通；建议 SS（AEAD）或 VMess"
-          }
+      ],
+      "servers": [
+        {
+          "serverKey": "198.51.100.10",
+          "sources": [
+            {
+              "sourceId": "Alpha-SS-SG",
+              "landingNodeType": "SS",
+              "defaultProxyName": "🇸🇬 Alpha-SS-SG",
+              "defaultMode": "chain",
+              "defaultTargetName": "🇸🇬 新加坡节点"
+            },
+            {
+              "sourceId": "Alpha-Reality-SG",
+              "landingNodeType": "Reality",
+              "modeWarnings": {
+                "chain": {
+                  "reasonCode": "DISCOURAGED_BY_LANDING_PROTOCOL",
+                  "reasonArgs": {
+                    "landingProtocolType": "vless-reality"
+                  }
+                }
+              },
+              "defaultProxyName": "🇸🇬 Alpha-Reality-SG",
+              "defaultMode": "chain",
+              "defaultTargetName": "🇸🇬 新加坡节点"
+            }
+          ]
+        },
+        {
+          "serverKey": "198.51.100.11",
+          "sources": [
+            {
+              "sourceId": "Beta-SS-JP",
+              "landingNodeType": "SS",
+              "defaultProxyName": "🇯🇵 Beta-SS-JP",
+              "defaultMode": "chain",
+              "defaultTargetName": "🇯🇵 日本节点"
+            },
+            {
+              "sourceId": "Beta-Reality-JP",
+              "landingNodeType": "Reality",
+              "modeWarnings": {
+                "chain": {
+                  "reasonCode": "DISCOURAGED_BY_LANDING_PROTOCOL",
+                  "reasonArgs": {
+                    "landingProtocolType": "vless-reality"
+                  }
+                }
+              },
+              "defaultProxyName": "🇯🇵 Beta-Reality-JP",
+              "defaultMode": "chain",
+              "defaultTargetName": "🇯🇵 日本节点"
+            }
+          ]
+        },
+        {
+          "serverKey": "manual-socks-hk.example.test",
+          "sources": [
+            {
+              "sourceId": "Manual-SOCKS5-HK-Fallback",
+              "landingNodeType": "SOCKS5",
+              "defaultProxyName": "🇭🇰 Manual-SOCKS5-HK-Fallback",
+              "defaultMode": "chain",
+              "defaultTargetName": "🇭🇰 香港节点"
+            }
+          ]
         }
-      },
-      {
-        "rowId": "🇯🇵 Beta-Reality-JP-Direct",
-        "sourceLandingNodeName": "🇯🇵 Beta-Reality-JP-Direct",
-        "proxyName": "🇯🇵 Beta-Reality-JP-Direct",
-        "landingNodeName": "🇯🇵 Beta-Reality-JP-Direct",
-        "landingNodeType": "Reality",
-        "mode": "chain",
-        "targetName": "🇯🇵 日本节点",
-        "modeWarnings": {
-          "chain": {
-            "reasonCode": "DISCOURAGED_BY_LANDING_PROTOCOL",
-            "reasonText": "落地节点若无特殊需求勿选 UDP 类（Hy2/TUIC/WireGuard）与 TLS 伪装（Reality/ShadowTLS），订阅可能无法贯通；建议 SS（AEAD）或 VMess"
-          }
+      ]
+    },
+    "snapshot": {
+      "servers": [
+        {
+          "serverKey": "198.51.100.10",
+          "aggregation": {
+            "enabled": false
+          },
+          "sources": [
+            {
+              "sourceId": "Alpha-SS-SG",
+              "instances": [
+                {
+                  "proxyName": "🇸🇬 Alpha-SS-SG",
+                  "mode": "chain",
+                  "targetName": "🇸🇬 新加坡节点"
+                }
+              ]
+            },
+            {
+              "sourceId": "Alpha-Reality-SG",
+              "instances": [
+                {
+                  "proxyName": "🇸🇬 Alpha-Reality-SG",
+                  "mode": "chain",
+                  "targetName": "🇸🇬 新加坡节点"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "serverKey": "198.51.100.11",
+          "aggregation": {
+            "enabled": false
+          },
+          "sources": [
+            {
+              "sourceId": "Beta-SS-JP",
+              "instances": [
+                {
+                  "proxyName": "🇯🇵 Beta-SS-JP",
+                  "mode": "chain",
+                  "targetName": "🇯🇵 日本节点"
+                }
+              ]
+            },
+            {
+              "sourceId": "Beta-Reality-JP",
+              "instances": [
+                {
+                  "proxyName": "🇯🇵 Beta-Reality-JP",
+                  "mode": "chain",
+                  "targetName": "🇯🇵 日本节点"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "serverKey": "manual-socks-hk.example.test",
+          "aggregation": {
+            "enabled": false
+          },
+          "sources": [
+            {
+              "sourceId": "Manual-SOCKS5-HK-Fallback",
+              "instances": [
+                {
+                  "proxyName": "🇭🇰 Manual-SOCKS5-HK-Fallback",
+                  "mode": "chain",
+                  "targetName": "🇭🇰 香港节点"
+                }
+              ]
+            }
+          ]
         }
-      },
-      {
-        "rowId": "🇭🇰 Manual-SOCKS5-HK-Fallback",
-        "sourceLandingNodeName": "🇭🇰 Manual-SOCKS5-HK-Fallback",
-        "proxyName": "🇭🇰 Manual-SOCKS5-HK-Fallback",
-        "landingNodeName": "🇭🇰 Manual-SOCKS5-HK-Fallback",
-        "landingNodeType": "SOCKS5",
-        "mode": "chain",
-        "targetName": "🇭🇰 香港节点"
-      }
-    ]
+      ]
+    }
   },
   "messages": [
     {
       "level": "info",
       "code": "STAGE1_CONVERT_SUMMARY",
-      "message": "已识别 7 个落地节点、2 个中继，Stage 2 已初始化 7 行，其中 7 行已自动填入链式目标。"
+      "message": "已识别 5 个落地节点、2 个中继，Stage 2 已初始化 5 个默认实例，其中 5 个已自动填入链式目标。"
     },
     {
       "level": "info",
       "code": "AUTO_CHAIN_TARGET_SELECTED",
-      "message": "已为「🇭🇰 Alpha-SS-HK」自动填入 🇭🇰 香港节点"
+      "message": "已为「🇸🇬 Alpha-SS-SG」自动填入 🇸🇬 新加坡节点"
     },
     {
       "level": "info",
       "code": "AUTO_CHAIN_TARGET_SELECTED",
-      "message": "已为「🇭🇰 Alpha-Reality-HK-PortForward」自动填入 🇭🇰 香港节点"
-    },
-    {
-      "level": "info",
-      "code": "AUTO_CHAIN_TARGET_SELECTED",
-      "message": "已为「🇭🇰 Alpha-Reality-HK-Direct」自动填入 🇭🇰 香港节点"
+      "message": "已为「🇸🇬 Alpha-Reality-SG」自动填入 🇸🇬 新加坡节点"
     },
     {
       "level": "info",
@@ -230,12 +292,7 @@
     {
       "level": "info",
       "code": "AUTO_CHAIN_TARGET_SELECTED",
-      "message": "已为「🇯🇵 Beta-Reality-JP-PortForward」自动填入 🇯🇵 日本节点"
-    },
-    {
-      "level": "info",
-      "code": "AUTO_CHAIN_TARGET_SELECTED",
-      "message": "已为「🇯🇵 Beta-Reality-JP-Direct」自动填入 🇯🇵 日本节点"
+      "message": "已为「🇯🇵 Beta-Reality-JP」自动填入 🇯🇵 日本节点"
     },
     {
       "level": "info",
@@ -245,7 +302,7 @@
     {
       "level": "warning",
       "code": "CHAIN_TARGET_REVIEW",
-      "message": "有 4 行建议复核链式目标选择。"
+      "message": "有 2 个落地节点的链式代理配置需要人工确认"
     }
   ],
   "blockingErrors": []

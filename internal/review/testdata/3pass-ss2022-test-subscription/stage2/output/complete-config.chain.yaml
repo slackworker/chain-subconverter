@@ -144,7 +144,6 @@ proxy-groups:
     interval: 300
     tolerance: 50
     proxies:
-      - 🇺🇸 SS2022-Test-256-US
       - 🇸🇬 建议每日更新订阅
       - ️有超时请重启网络
       - 🇺🇸 美·洛杉矶|三网-DS1
@@ -1838,7 +1837,7 @@ proxy-groups:
   - name: 🇭🇰 香港节点
     type: url-test
     url: https://cp.cloudflare.com/generate_204
-    interval: 300
+    interval: 86400
     tolerance: 50
     proxies:
       - 🇭🇰 香港·三网|GTT-1
@@ -1856,7 +1855,7 @@ proxy-groups:
   - name: 🇺🇸 美国节点
     type: url-test
     url: https://cp.cloudflare.com/generate_204
-    interval: 300
+    interval: 86400
     tolerance: 50
     proxies:
       - 🇺🇸 美·洛杉矶|三网-DS1
@@ -1872,7 +1871,7 @@ proxy-groups:
   - name: 🇯🇵 日本节点
     type: url-test
     url: https://cp.cloudflare.com/generate_204
-    interval: 300
+    interval: 86400
     tolerance: 50
     proxies:
       - 🇸🇬 建议每日更新订阅
@@ -1891,7 +1890,7 @@ proxy-groups:
   - name: 🇸🇬 新加坡节点
     type: url-test
     url: https://cp.cloudflare.com/generate_204
-    interval: 300
+    interval: 86400
     tolerance: 50
     proxies:
       - 🇸🇬 建议每日更新订阅
@@ -1900,7 +1899,7 @@ proxy-groups:
   - name: 🇼🇸 台湾节点
     type: url-test
     url: https://cp.cloudflare.com/generate_204
-    interval: 300
+    interval: 86400
     tolerance: 50
     proxies:
       - 🇨🇳 台湾动态三网|家宽1
@@ -1912,7 +1911,7 @@ proxy-groups:
   - name: 🇰🇷 韩国节点
     type: url-test
     url: https://cp.cloudflare.com/generate_204
-    interval: 300
+    interval: 86400
     tolerance: 50
     proxies:
       - 🇰🇷 韩国LG·三网|商宽1

@@ -5,17 +5,38 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
 
+// unsupportedLongURLPayloadVersionError marks a payload whose v is not the
+// current wire schema. GET /sub and short-link creation reject it; resolve-url
+// may still best-effort restore stage1Input when that field remains compatible.
+type unsupportedLongURLPayloadVersionError struct {
+	Version int
+}
+
+func (e *unsupportedLongURLPayloadVersionError) Error() string {
+	return fmt.Sprintf("unsupported long URL payload version %d", e.Version)
+}
+
+// AsUnsupportedLongURLPayloadVersion reports whether err (possibly wrapped)
+// is an unsupported payload version error.
+func AsUnsupportedLongURLPayloadVersion(err error) (int, bool) {
+	var target *unsupportedLongURLPayloadVersionError
+	if !errors.As(err, &target) || target == nil {
+		return 0, false
+	}
+	return target.Version, true
+}
+
 const (
 	defaultLongURLMaxLength = 8192
-	longURLSchemaVersion    = 2
+	longURLSchemaVersion    = 5
 	longURLPath             = "/sub"
 	NoLongURLLengthLimit    = -1
 )
@@ -65,21 +86,40 @@ type longURLAdvancedOptions struct {
 }
 
 type longURLStage2Snapshot struct {
-	Rows []longURLStage2Row `json:"rows"`
+	Servers                                        []longURLStage2Server `json:"servers"`
+	ChainProxyTargetGroupSwitchOptimizationEnabled *bool                 `json:"chainProxyTargetGroupSwitchOptimizationEnabled,omitempty"`
 }
 
-type longURLStage2Row struct {
-	RowID                 string  `json:"rowId"`
-	SourceLandingNodeName string  `json:"sourceLandingNodeName"`
-	ProxyName             string  `json:"proxyName"`
-	Mode                  string  `json:"mode"`
-	TargetName            *string `json:"targetName"`
+type longURLStage2Server struct {
+	ServerKey   string                 `json:"serverKey"`
+	Aggregation longURLStage2Aggregation `json:"aggregation"`
+	Sources     []longURLStage2Source  `json:"sources"`
+}
+
+type longURLStage2Aggregation struct {
+	Enabled          bool     `json:"enabled"`
+	GroupName        string   `json:"groupName,omitempty"`
+	Strategy         string   `json:"strategy,omitempty"`
+	MemberProxyNames []string `json:"memberProxyNames,omitempty"`
+}
+
+type longURLStage2Source struct {
+	SourceID  string               `json:"sourceId"`
+	Instances []longURLStage2Instance `json:"instances"`
+}
+
+type longURLStage2Instance struct {
+	ProxyName  string  `json:"proxyName"`
+	Mode       string  `json:"mode"`
+	TargetName *string `json:"targetName"`
 }
 
 func EncodeLongURL(publicBaseURL string, payload LongURLPayload, maxLongURLLength int) (string, error) {
 	if payload.V != longURLSchemaVersion {
 		return "", fmt.Errorf("unsupported long URL payload version %d", payload.V)
 	}
+
+	payload.Stage2Snapshot = CanonicalizeStage2SnapshotForLinkEncoding(payload.Stage2Snapshot)
 
 	payloadJSON, err := marshalCanonicalLongURLPayload(payload)
 	if err != nil {
@@ -112,19 +152,17 @@ func EncodeLongURL(publicBaseURL string, payload LongURLPayload, maxLongURLLengt
 }
 
 func DecodeLongURLPayload(longURL string, limits InputLimits) (LongURLPayload, error) {
-	parsedURL, err := url.Parse(longURL)
+	payloadJSON, err := decodeLongURLPayloadJSON(longURL)
 	if err != nil {
-		return LongURLPayload{}, fmt.Errorf("parse long URL: %w", err)
+		return LongURLPayload{}, err
 	}
 
-	data, err := parseRequiredStringQueryValue(parsedURL.Query(), longURLParamData)
+	version, err := peekLongURLPayloadVersion(payloadJSON)
 	if err != nil {
-		return LongURLPayload{}, fmt.Errorf("parse long URL data: %w", err)
+		return LongURLPayload{}, fmt.Errorf("unmarshal long URL payload version: %w", err)
 	}
-
-	payloadJSON, err := decodeCompressedData(data)
-	if err != nil {
-		return LongURLPayload{}, fmt.Errorf("decode long URL payload: %w", err)
+	if version != longURLSchemaVersion {
+		return LongURLPayload{}, fmt.Errorf("validate long URL payload schema: %w", &unsupportedLongURLPayloadVersionError{Version: version})
 	}
 
 	var payload LongURLPayload
@@ -132,13 +170,14 @@ func DecodeLongURLPayload(longURL string, limits InputLimits) (LongURLPayload, e
 		return LongURLPayload{}, fmt.Errorf("unmarshal long URL payload: %w", err)
 	}
 
-	payload.Stage1Input, err = ApplyLongURLCompatibleQueryOverrides(payload.Stage1Input, parsedURL.Query())
-	if err != nil {
-		return LongURLPayload{}, fmt.Errorf("apply long URL query overrides: %w", err)
-	}
 	if err := validateLongURLPayloadSchema(payload); err != nil {
 		return LongURLPayload{}, fmt.Errorf("validate long URL payload schema: %w", err)
 	}
+
+	// Canonicalize decoded payload to the current in-memory schema version.
+	payload.V = longURLSchemaVersion
+	payload.Stage2Snapshot = RestoreStage2SnapshotFromEncoding(payload.Stage2Snapshot)
+
 	if err := ValidateStage1InputLimits(payload.Stage1Input, limits); err != nil {
 		return LongURLPayload{}, fmt.Errorf("validate stage1 input limits: %w", err)
 	}
@@ -146,86 +185,79 @@ func DecodeLongURLPayload(longURL string, limits InputLimits) (LongURLPayload, e
 	return payload, nil
 }
 
-func ApplyLongURLCompatibleQueryOverrides(stage1Input Stage1Input, query url.Values) (Stage1Input, error) {
-	stage1Input = NormalizeStage1Input(stage1Input)
-
-	emoji, ok, err := parseExplicitBoolQueryOverride(query, longURLParamEmoji)
+// ExtractStage1InputFromLegacyLongURL best-effort restores stage1Input from a
+// non-current payload version. Stage2 is intentionally not migrated.
+func ExtractStage1InputFromLegacyLongURL(longURL string, limits InputLimits) (Stage1Input, int, error) {
+	payloadJSON, err := decodeLongURLPayloadJSON(longURL)
 	if err != nil {
-		return Stage1Input{}, err
-	}
-	if ok {
-		stage1Input.AdvancedOptions.Emoji = emoji
+		return Stage1Input{}, 0, err
 	}
 
-	udp, ok, err := parseExplicitBoolQueryOverride(query, longURLParamUDP)
-	if err != nil {
-		return Stage1Input{}, err
+	var partial struct {
+		V           int                `json:"v"`
+		Stage1Input longURLStage1Input `json:"stage1Input"`
 	}
-	if ok {
-		stage1Input.AdvancedOptions.UDP = udp
+	if err := json.Unmarshal(payloadJSON, &partial); err != nil {
+		return Stage1Input{}, 0, fmt.Errorf("unmarshal legacy long URL stage1Input: %w", err)
 	}
-
-	skipCertVerify, ok, err := parseExplicitBoolQueryOverride(query, longURLParamSkipCertVerify)
-	if err != nil {
-		return Stage1Input{}, err
+	if partial.V == 0 {
+		return Stage1Input{}, 0, fmt.Errorf("validate long URL payload schema: missing payload version")
 	}
-	if ok {
-		stage1Input.AdvancedOptions.SkipCertVerify = skipCertVerify
+	if partial.V == longURLSchemaVersion {
+		return Stage1Input{}, partial.V, fmt.Errorf("payload version %d is current; use DecodeLongURLPayload", partial.V)
 	}
 
-	config, ok, err := parseExplicitStringQueryOverride(query, longURLParamConfig)
-	if err != nil {
-		return Stage1Input{}, err
+	stage1 := Stage1Input{
+		LandingRawText:    partial.Stage1Input.LandingRawText,
+		TransitRawText:    partial.Stage1Input.TransitRawText,
+		ForwardRelayItems: partial.Stage1Input.ForwardRelayItems,
+		AdvancedOptions: AdvancedOptions{
+			Emoji:          partial.Stage1Input.AdvancedOptions.Emoji,
+			UDP:            partial.Stage1Input.AdvancedOptions.UDP,
+			SkipCertVerify: partial.Stage1Input.AdvancedOptions.SkipCertVerify,
+			Config:         partial.Stage1Input.AdvancedOptions.Config,
+			Include:        partial.Stage1Input.AdvancedOptions.Include,
+			Exclude:        partial.Stage1Input.AdvancedOptions.Exclude,
+		},
 	}
-	if ok {
-		stage1Input.AdvancedOptions.Config = config
+	if err := validateStage1InputInLongURLPayload(stage1); err != nil {
+		return Stage1Input{}, partial.V, fmt.Errorf("validate long URL payload schema: %w", err)
 	}
-
-	include, ok, err := parseExplicitStringListQueryOverride(query, longURLParamInclude)
-	if err != nil {
-		return Stage1Input{}, err
+	if err := ValidateStage1InputLimits(stage1, limits); err != nil {
+		return Stage1Input{}, partial.V, fmt.Errorf("validate stage1 input limits: %w", err)
 	}
-	if ok {
-		stage1Input.AdvancedOptions.Include = include
-	}
-
-	exclude, ok, err := parseExplicitStringListQueryOverride(query, longURLParamExclude)
-	if err != nil {
-		return Stage1Input{}, err
-	}
-	if ok {
-		stage1Input.AdvancedOptions.Exclude = exclude
-	}
-
-	return NormalizeStage1Input(stage1Input), nil
+	return NormalizeStage1Input(stage1), partial.V, nil
 }
 
-func ExtractSubscriptionPassthroughQuery(query url.Values) url.Values {
-	if len(query) == 0 {
-		return nil
+func decodeLongURLPayloadJSON(longURL string) ([]byte, error) {
+	parsedURL, err := url.Parse(longURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse long URL: %w", err)
+	}
+	if err := validateLongURLDecodeQuery(parsedURL.Query()); err != nil {
+		return nil, fmt.Errorf("validate long URL query: %w", err)
 	}
 
-	passthrough := make(url.Values)
-	for name, values := range query {
-		if isReservedSubscriptionQueryName(name) {
-			continue
-		}
-		trimmedName := strings.TrimSpace(name)
-		if trimmedName == "" {
-			continue
-		}
-		for _, value := range values {
-			trimmedValue := strings.TrimSpace(value)
-			if trimmedValue == "" {
-				continue
-			}
-			passthrough.Add(trimmedName, trimmedValue)
-		}
+	data, err := parseRequiredStringQueryValue(parsedURL.Query(), longURLParamData)
+	if err != nil {
+		return nil, fmt.Errorf("parse long URL data: %w", err)
 	}
-	if len(passthrough) == 0 {
-		return nil
+
+	payloadJSON, err := decodeCompressedData(data)
+	if err != nil {
+		return nil, fmt.Errorf("decode long URL payload: %w", err)
 	}
-	return passthrough
+	return payloadJSON, nil
+}
+
+func peekLongURLPayloadVersion(payloadJSON []byte) (int, error) {
+	var versionPeek struct {
+		V int `json:"v"`
+	}
+	if err := json.Unmarshal(payloadJSON, &versionPeek); err != nil {
+		return 0, err
+	}
+	return versionPeek.V, nil
 }
 
 func encodeCompressedData(payload []byte) (string, error) {
@@ -281,16 +313,38 @@ func unmarshalLongURLPayload(payloadJSON []byte, payload *LongURLPayload) error 
 }
 
 func (schema longURLPayloadSchema) payload() LongURLPayload {
-	rows := make([]Stage2Row, len(schema.Stage2Snapshot.Rows))
-	for index, row := range schema.Stage2Snapshot.Rows {
-		rows[index] = Stage2Row{
-			RowID:                 row.RowID,
-			SourceLandingNodeName: row.SourceLandingNodeName,
-			ProxyName:             row.ProxyName,
-			LandingNodeName:       row.ProxyName,
-			Mode:                  row.Mode,
-			TargetName:            row.TargetName,
+	chainProxyTargetGroupSwitchOptimizationEnabled := false
+	if schema.Stage2Snapshot.ChainProxyTargetGroupSwitchOptimizationEnabled != nil {
+		chainProxyTargetGroupSwitchOptimizationEnabled = *schema.Stage2Snapshot.ChainProxyTargetGroupSwitchOptimizationEnabled
+	}
+	servers := make([]Stage2SnapshotServer, 0, len(schema.Stage2Snapshot.Servers))
+	for _, server := range schema.Stage2Snapshot.Servers {
+		sources := make([]Stage2SnapshotSource, 0, len(server.Sources))
+		for _, source := range server.Sources {
+			instances := make([]Stage2Instance, 0, len(source.Instances))
+			for _, inst := range source.Instances {
+				instances = append(instances, Stage2Instance{
+					ProxyName:  inst.ProxyName,
+					Mode:       inst.Mode,
+					TargetName: inst.TargetName,
+				})
+			}
+			sources = append(sources, Stage2SnapshotSource{
+				SourceID:  source.SourceID,
+				Instances: instances,
+			})
 		}
+		agg := Stage2Aggregation{Enabled: server.Aggregation.Enabled}
+		if server.Aggregation.Enabled {
+			agg.GroupName = server.Aggregation.GroupName
+			agg.Strategy = server.Aggregation.Strategy
+			agg.MemberProxyNames = append([]string(nil), server.Aggregation.MemberProxyNames...)
+		}
+		servers = append(servers, Stage2SnapshotServer{
+			ServerKey:   server.ServerKey,
+			Aggregation: agg,
+			Sources:     sources,
+		})
 	}
 
 	return LongURLPayload{
@@ -308,15 +362,18 @@ func (schema longURLPayloadSchema) payload() LongURLPayload {
 				Exclude:        schema.Stage1Input.AdvancedOptions.Exclude,
 			},
 		},
-		Stage2Snapshot: Stage2Snapshot{Rows: rows},
+		Stage2Snapshot: Stage2Snapshot{
+			ChainProxyTargetGroupSwitchOptimizationEnabled: chainProxyTargetGroupSwitchOptimizationEnabled,
+			Servers: servers,
+		},
 	}
 }
 
-func validateLongURLPayloadSchema(payload LongURLPayload) error {
-	if payload.Stage1Input.AdvancedOptions.Config == nil {
+func validateStage1InputInLongURLPayload(stage1Input Stage1Input) error {
+	if stage1Input.AdvancedOptions.Config == nil {
 		return fmt.Errorf("advancedOptions.config must not be empty")
 	}
-	configURL := strings.TrimSpace(*payload.Stage1Input.AdvancedOptions.Config)
+	configURL := strings.TrimSpace(*stage1Input.AdvancedOptions.Config)
 	if configURL == "" {
 		return fmt.Errorf("advancedOptions.config must not be empty")
 	}
@@ -330,42 +387,72 @@ func validateLongURLPayloadSchema(payload LongURLPayload) error {
 	if parsedConfigURL.Host == "" {
 		return fmt.Errorf("advancedOptions.config must include host")
 	}
+	return nil
+}
 
-	rowsByProxyName := make(map[string]struct{}, len(payload.Stage2Snapshot.Rows))
-	for _, row := range payload.Stage2Snapshot.Rows {
-		rowID := strings.TrimSpace(row.rowIDOrFallback())
-		if rowID == "" {
-			return fmt.Errorf("rowId must not be empty")
-		}
-		sourceLandingNodeName := strings.TrimSpace(row.sourceLandingNodeNameOrFallback())
-		if sourceLandingNodeName == "" {
-			return fmt.Errorf("sourceLandingNodeName must not be empty")
-		}
-		proxyName := strings.TrimSpace(row.proxyNameOrFallback())
-		if proxyName == "" {
-			return fmt.Errorf("proxyName must not be empty")
-		}
-		if _, exists := rowsByProxyName[proxyName]; exists {
-			return fmt.Errorf("duplicate proxy name %q", proxyName)
-		}
-		rowsByProxyName[proxyName] = struct{}{}
+func validateLongURLPayloadSchema(payload LongURLPayload) error {
+	if payload.V != longURLSchemaVersion {
+		return &unsupportedLongURLPayloadVersionError{Version: payload.V}
+	}
 
-		targetName := ""
-		if row.TargetName != nil {
-			targetName = strings.TrimSpace(*row.TargetName)
-		}
+	if err := validateStage1InputInLongURLPayload(payload.Stage1Input); err != nil {
+		return err
+	}
 
-		switch row.Mode {
-		case "none":
-			if targetName != "" {
-				return fmt.Errorf("targetName must be empty for proxy %q when mode is none", proxyName)
+	proxyNames := map[string]struct{}{}
+	for _, server := range payload.Stage2Snapshot.Servers {
+		serverKey := strings.TrimSpace(server.ServerKey)
+		if serverKey == "" {
+			return fmt.Errorf("serverKey must not be empty")
+		}
+		for _, source := range server.Sources {
+			sourceID := strings.TrimSpace(source.SourceID)
+			if sourceID == "" {
+				return fmt.Errorf("sourceId must not be empty")
 			}
-		case "chain", "port_forward":
-			if targetName == "" {
-				return fmt.Errorf("missing targetName for proxy %q", proxyName)
+			if len(source.Instances) == 0 {
+				return fmt.Errorf("source %q must contain at least one instance", sourceID)
 			}
+			for _, inst := range source.Instances {
+				proxyName := strings.TrimSpace(inst.ProxyName)
+				if proxyName == "" {
+					return fmt.Errorf("proxyName must not be empty")
+				}
+				if _, exists := proxyNames[proxyName]; exists {
+					return fmt.Errorf("duplicate proxy name %q", proxyName)
+				}
+				proxyNames[proxyName] = struct{}{}
+
+				targetName := ""
+				if inst.TargetName != nil {
+					targetName = strings.TrimSpace(*inst.TargetName)
+				}
+				switch inst.Mode {
+				case "none":
+					if targetName != "" {
+						return fmt.Errorf("targetName must be empty for proxy %q when mode is none", proxyName)
+					}
+				case "chain", "port_forward":
+					if targetName == "" {
+						return fmt.Errorf("missing targetName for proxy %q", proxyName)
+					}
+				default:
+					return fmt.Errorf("unsupported mode %q for proxy %q", inst.Mode, proxyName)
+				}
+			}
+		}
+		agg := server.Aggregation
+		if !agg.Enabled {
+			continue
+		}
+		switch strings.TrimSpace(agg.Strategy) {
+		case "fallback", "url-test", "select", "load-balance":
 		default:
-			return fmt.Errorf("unsupported mode %q for proxy %q", row.Mode, proxyName)
+			return fmt.Errorf("unsupported server aggregation strategy %q for server %q", agg.Strategy, serverKey)
+		}
+		memberNames := agg.MemberProxyNames
+		if len(memberNames) < 2 {
+			return fmt.Errorf("server aggregation for %q must include at least 2 members", serverKey)
 		}
 	}
 
@@ -388,32 +475,31 @@ func joinSubURL(publicBaseURL string, encodedData string) (string, error) {
 	return parsedURL.String(), nil
 }
 
-func isReservedSubscriptionQueryName(name string) bool {
-	switch strings.TrimSpace(name) {
-	case "",
-		longURLParamData,
-		longURLParamDownload,
-		longURLParamEmoji,
-		longURLParamUDP,
-		longURLParamSkipCertVerify,
-		longURLParamConfig,
-		longURLParamInclude,
-		longURLParamExclude,
-		longURLParamTarget,
-		longURLParamURL,
-		longURLParamList,
-		longURLParamExpand,
-		longURLParamClassic,
-		longURLParamVersion,
-		longURLParamLanding,
-		longURLParamTransit,
-		longURLParamRelay,
-		longURLParamPortForward,
-		longURLParamChain:
-		return true
-	default:
-		return false
+func validateLongURLDecodeQuery(query url.Values) error {
+	for rawName, values := range query {
+		name := strings.TrimSpace(rawName)
+		switch name {
+		case longURLParamData:
+			if len(values) > 1 {
+				return fmt.Errorf("duplicate %s query parameter", longURLParamData)
+			}
+		case longURLParamDownload:
+			if len(values) > 1 {
+				return fmt.Errorf("duplicate %s query parameter", longURLParamDownload)
+			}
+			if len(values) == 1 {
+				value := strings.TrimSpace(values[0])
+				if value != "1" {
+					return fmt.Errorf("invalid %s query parameter %q", longURLParamDownload, value)
+				}
+			}
+		case "":
+			return fmt.Errorf("empty query parameter name is not allowed")
+		default:
+			return fmt.Errorf("unsupported query parameter %q", name)
+		}
 	}
+	return nil
 }
 
 func parseRequiredStringQueryValue(query url.Values, name string) (string, error) {
@@ -429,61 +515,6 @@ func parseRequiredStringQueryValue(query url.Values, name string) (string, error
 		return "", fmt.Errorf("missing %s query parameter", name)
 	}
 	return trimmed, nil
-}
-
-func parseExplicitBoolQueryOverride(query url.Values, name string) (*bool, bool, error) {
-	values, ok := query[name]
-	if !ok {
-		return nil, false, nil
-	}
-	if len(values) != 1 {
-		return nil, false, fmt.Errorf("duplicate %s query parameter", name)
-	}
-	trimmed := strings.TrimSpace(values[0])
-	if trimmed == "" {
-		return nil, false, fmt.Errorf("invalid %s query parameter \"\"", name)
-	}
-	value, err := strconv.ParseBool(trimmed)
-	if err != nil {
-		return nil, false, fmt.Errorf("invalid %s query parameter %q", name, trimmed)
-	}
-	return &value, true, nil
-}
-
-func parseExplicitStringQueryOverride(query url.Values, name string) (*string, bool, error) {
-	values, ok := query[name]
-	if !ok {
-		return nil, false, nil
-	}
-	if len(values) != 1 {
-		return nil, false, fmt.Errorf("duplicate %s query parameter", name)
-	}
-	trimmed := strings.TrimSpace(values[0])
-	if trimmed == "" {
-		return nil, true, nil
-	}
-	return &trimmed, true, nil
-}
-
-func parseExplicitStringListQueryOverride(query url.Values, name string) ([]string, bool, error) {
-	values, ok := query[name]
-	if !ok {
-		return nil, false, nil
-	}
-	parts := make([]string, 0, len(values))
-	for _, value := range values {
-		for _, part := range strings.Split(value, "|") {
-			trimmed := strings.TrimSpace(part)
-			if trimmed == "" {
-				continue
-			}
-			parts = append(parts, trimmed)
-		}
-	}
-	if len(parts) == 0 {
-		return nil, true, nil
-	}
-	return parts, true, nil
 }
 
 func marshalCanonicalLongURLPayload(payload LongURLPayload) ([]byte, error) {
@@ -503,17 +534,42 @@ func encodeLongURLStateKey(payload LongURLPayload) (string, error) {
 }
 
 func newLongURLPayloadSchema(payload LongURLPayload) longURLPayloadSchema {
-	rows := make([]longURLStage2Row, len(payload.Stage2Snapshot.Rows))
-	for index, row := range payload.Stage2Snapshot.Rows {
-		rows[index] = longURLStage2Row{
-			RowID:                 row.rowIDOrFallback(),
-			SourceLandingNodeName: row.sourceLandingNodeNameOrFallback(),
-			ProxyName:             row.proxyNameOrFallback(),
-			Mode:                  row.Mode,
-			TargetName:            row.TargetName,
+	canonical := CanonicalizeStage2SnapshotForLinkEncoding(payload.Stage2Snapshot)
+	servers := make([]longURLStage2Server, 0, len(canonical.Servers))
+	for _, server := range canonical.Servers {
+		sources := make([]longURLStage2Source, 0, len(server.Sources))
+		for _, source := range server.Sources {
+			instances := make([]longURLStage2Instance, 0, len(source.Instances))
+			for _, inst := range source.Instances {
+				instances = append(instances, longURLStage2Instance{
+					ProxyName:  inst.ProxyName,
+					Mode:       inst.Mode,
+					TargetName: inst.TargetName,
+				})
+			}
+			sources = append(sources, longURLStage2Source{
+				SourceID:  source.SourceID,
+				Instances: instances,
+			})
 		}
+		agg := longURLStage2Aggregation{Enabled: server.Aggregation.Enabled}
+		if server.Aggregation.Enabled {
+			agg.GroupName = server.Aggregation.GroupName
+			agg.Strategy = server.Aggregation.Strategy
+			agg.MemberProxyNames = append([]string(nil), server.Aggregation.MemberProxyNames...)
+		}
+		servers = append(servers, longURLStage2Server{
+			ServerKey:   server.ServerKey,
+			Aggregation: agg,
+			Sources:     sources,
+		})
 	}
 
+	var chainProxyTargetGroupSwitchOptimizationEnabled *bool
+	if canonical.ChainProxyTargetGroupSwitchOptimizationEnabled {
+		enabled := true
+		chainProxyTargetGroupSwitchOptimizationEnabled = &enabled
+	}
 	return longURLPayloadSchema{
 		Stage1Input: longURLStage1Input{
 			AdvancedOptions: longURLAdvancedOptions{
@@ -528,7 +584,10 @@ func newLongURLPayloadSchema(payload LongURLPayload) longURLPayloadSchema {
 			LandingRawText:    payload.Stage1Input.LandingRawText,
 			TransitRawText:    payload.Stage1Input.TransitRawText,
 		},
-		Stage2Snapshot: longURLStage2Snapshot{Rows: rows},
-		V:              payload.V,
+		Stage2Snapshot: longURLStage2Snapshot{
+			Servers: servers,
+			ChainProxyTargetGroupSwitchOptimizationEnabled: chainProxyTargetGroupSwitchOptimizationEnabled,
+		},
+		V: payload.V,
 	}
 }

@@ -1,40 +1,102 @@
 {
   "stage2Snapshot": {
-    "rows": [
+    "chainProxyTargetGroupSwitchOptimizationEnabled": true,
+    "servers": [
       {
-        "landingNodeName": "🇭🇰 Alpha-SS-HK",
-        "mode": "chain",
-        "targetName": "🇭🇰 香港节点"
+        "serverKey": "198.51.100.10",
+        "aggregation": {
+          "enabled": true,
+          "strategy": "fallback",
+          "memberProxyNames": [
+            "🇸🇬 Alpha-Reality-SG 2",
+            "🇸🇬 Alpha-Reality-SG 3",
+            "🇸🇬 Alpha-SS-SG",
+            "🇸🇬 Alpha-SS-SG 2"
+          ]
+        },
+        "sources": [
+          {
+            "sourceId": "Alpha-SS-SG",
+            "instances": [
+              {
+                "proxyName": "🇸🇬 Alpha-SS-SG",
+                "mode": "chain",
+                "targetName": "🇭🇰 香港节点"
+              },
+              {
+                "proxyName": "🇸🇬 Alpha-SS-SG 2",
+                "mode": "chain",
+                "targetName": "🇸🇬 新加坡节点"
+              }
+            ]
+          },
+          {
+            "sourceId": "Alpha-Reality-SG",
+            "instances": [
+              {
+                "proxyName": "🇸🇬 Alpha-Reality-SG",
+                "mode": "none",
+                "targetName": null
+              },
+              {
+                "proxyName": "🇸🇬 Alpha-Reality-SG 2",
+                "mode": "port_forward",
+                "targetName": "relay-a.example.com:7443"
+              },
+              {
+                "proxyName": "🇸🇬 Alpha-Reality-SG 3",
+                "mode": "port_forward",
+                "targetName": "relay-b.example.com:8443"
+              }
+            ]
+          }
+        ]
       },
       {
-        "landingNodeName": "🇭🇰 Alpha-Reality-HK-PortForward",
-        "mode": "port_forward",
-        "targetName": "relay-a.example.com:7443"
+        "serverKey": "198.51.100.11",
+        "aggregation": {
+          "enabled": false
+        },
+        "sources": [
+          {
+            "sourceId": "Beta-SS-JP",
+            "instances": [
+              {
+                "proxyName": "🇯🇵 Beta-SS-JP",
+                "mode": "chain",
+                "targetName": "🇯🇵 日本节点"
+              }
+            ]
+          },
+          {
+            "sourceId": "Beta-Reality-JP",
+            "instances": [
+              {
+                "proxyName": "🇯🇵 Beta-Reality-JP",
+                "mode": "none",
+                "targetName": null
+              }
+            ]
+          }
+        ]
       },
       {
-        "landingNodeName": "🇭🇰 Alpha-Reality-HK-Direct",
-        "mode": "none",
-        "targetName": null
-      },
-      {
-        "landingNodeName": "🇯🇵 Beta-SS-JP",
-        "mode": "chain",
-        "targetName": "🇯🇵 日本节点"
-      },
-      {
-        "landingNodeName": "🇯🇵 Beta-Reality-JP-PortForward",
-        "mode": "port_forward",
-        "targetName": "relay-b.example.com:8443"
-      },
-      {
-        "landingNodeName": "🇯🇵 Beta-Reality-JP-Direct",
-        "mode": "none",
-        "targetName": null
-	  },
-	  {
-	    "landingNodeName": "🇭🇰 Manual-SOCKS5-HK-Fallback",
-	    "mode": "chain",
-	    "targetName": "🇭🇰 香港节点"
+        "serverKey": "manual-socks-hk.example.test",
+        "aggregation": {
+          "enabled": false
+        },
+        "sources": [
+          {
+            "sourceId": "Manual-SOCKS5-HK-Fallback",
+            "instances": [
+              {
+                "proxyName": "🇭🇰 Manual-SOCKS5-HK-Fallback",
+                "mode": "chain",
+                "targetName": "🇭🇰 香港节点"
+              }
+            ]
+          }
+        ]
       }
     ]
   }

@@ -1,7 +1,6 @@
 import { useId, useMemo, useState } from "react";
 
 import type { AppPageProps } from "../../lib/composition";
-import { DEFAULT_TEMPLATE_URL } from "../../lib/defaults";
 import { getGlobalPrimaryBlockingErrors } from "../../lib/notices";
 import {
 	appendForwardRelayItems,
@@ -9,16 +8,17 @@ import {
 	initialManualSocks5FormState,
 	parseSocks5URIToManualSocks5FormState,
 	removeForwardRelayItem,
-	setPortForwardEnabled,
 	type ManualSocks5FormState,
 } from "../../lib/stage1";
+import { formatModeReason } from "../../lib/mode-reason";
 import {
 	getStage2DisplayModeOptions,
 	getStage2RowEditableName,
+	getStage2RowStableKey,
 	getStage2RowSourceLandingName,
 	getStage2RowStrictKey,
 	getStage2TargetDisplayLabel,
-	isStage2SourceRow,
+	isStage2DefaultInstance,
 } from "../../lib/stage2";
 import type { BlockingError, Stage2Row } from "../../types/api";
 import { LineNumberTextarea } from "./LineNumberTextarea";
@@ -177,7 +177,7 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 	const [exclDraft, setExclDraft] = useState("");
 
 	const { stage1Input } = workflow.state;
-	const templateDefaultURL = runtimeConfig?.defaultTemplateURL?.trim() || DEFAULT_TEMPLATE_URL;
+	const templateDefaultURL = runtimeConfig?.defaultTemplateURL?.trim() || "";
 	const currentTemplateURL = stage1Input.advancedOptions.config ?? "";
 	const stage1Empty = stage1Input.landingRawText.trim() === "" && stage1Input.transitRawText.trim() === "";
 
@@ -268,8 +268,8 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 		const restricted = meta?.restrictedModes?.[mode];
 		return {
 			disabled: restricted !== undefined || !workflow.isStage2Editable,
-			reasonText: restricted?.reasonText,
-			warningText: meta?.modeWarnings?.[mode]?.reasonText,
+			reasonText: formatModeReason(restricted),
+			warningText: formatModeReason(meta?.modeWarnings?.[mode]),
 		};
 	}
 
@@ -438,11 +438,9 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 							id={`${stage1Id}-transit`}
 							label="中转信息"
 							labelAction={
-								stage1Input.advancedOptions.enablePortForward ? (
-									<button type="button" className="c-link-btn" onClick={openRelayModal}>
-										＋ 端口转发服务
-									</button>
-								) : null
+								<button type="button" className="c-link-btn" onClick={openRelayModal}>
+									＋ 端口转发服务
+								</button>
 							}
 							value={stage1Input.transitRawText}
 							onChange={(next) => workflow.updateStage1Input((cur) => ({ ...cur, transitRawText: next }))}
@@ -450,17 +448,15 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 							hasError={workflow.getStage1FieldErrors("transitRawText").length > 0}
 							errorText={workflow.getStage1FieldErrors("transitRawText")[0]?.message}
 							bottomContent={
-								stage1Input.advancedOptions.enablePortForward ? (
-									<div className="c-relay-row">
-										<span className="c-field-sub">端口转发服务</span>
-										<TagChips
-											items={stage1Input.forwardRelayItems}
-											empty="尚未添加"
-											onRemove={(i) => workflow.updateStage1Input((cur) => removeForwardRelayItem(cur, i))}
-										/>
-										<ErrorBlock errors={workflow.getStage1FieldErrors("forwardRelayItems")} />
-									</div>
-								) : null
+								<div className="c-relay-row">
+									<span className="c-field-sub">端口转发服务</span>
+									<TagChips
+										items={stage1Input.forwardRelayItems}
+										empty="尚未添加"
+										onRemove={(i) => workflow.updateStage1Input((cur) => removeForwardRelayItem(cur, i))}
+									/>
+									<ErrorBlock errors={workflow.getStage1FieldErrors("forwardRelayItems")} />
+								</div>
 							}
 						/>
 					</div>
@@ -497,7 +493,7 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 											<button
 												type="button"
 												className="c-btn c-btn--sm"
-												disabled={currentTemplateURL.trim() === templateDefaultURL}
+												disabled={templateDefaultURL === "" || currentTemplateURL.trim() === templateDefaultURL}
 												onClick={() =>
 													workflow.updateStage1Input((cur) => ({
 														...cur,
@@ -613,22 +609,6 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 											/>
 											跳过证书校验（scv）
 										</label>
-										<label className="c-check c-check--switch">
-											<input
-												type="checkbox"
-												checked={stage1Input.advancedOptions.enablePortForward}
-												onChange={(e) => {
-													const enabled = e.target.checked;
-													workflow.updateStage1Input((cur) => setPortForwardEnabled(cur, enabled));
-													if (!enabled) {
-														setRelayDraftTags(null);
-														setShowRelayModal(false);
-													}
-												}}
-											/>
-											<span className="c-switch" aria-hidden="true" />
-											启用端口转发服务
-										</label>
 									</div>
 								</div>
 							</div>
@@ -672,13 +652,13 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 							{workflow.stage2Rows.map((row) => {
 								const rowKey = getStage2RowStrictKey(row);
 								const sourceLandingName = getStage2RowSourceLandingName(row);
-								const sourceRow = isStage2SourceRow(row);
-								const canDeleteRow = !sourceRow && workflow.canDeleteStage2Row(rowKey);
+								const isDefaultInstance = isStage2DefaultInstance(row);
+								const canDeleteRow = !isDefaultInstance && workflow.canDeleteStage2Row(rowKey);
 								const meta = workflow.getStage2RowMeta(rowKey);
 								const rowErrors = workflow.getStage2RowErrors(rowKey);
 								const displayModeOptions = getStage2DisplayModeOptions(workflow.state.stage2Init, row.mode);
 								return (
-									<div key={rowKey} className={`c-row-item${rowErrors.length > 0 ? " c-row-item--error" : ""}`}>
+									<div key={getStage2RowStableKey(row)} className={`c-row-item${rowErrors.length > 0 ? " c-row-item--error" : ""}`}>
 										<div className="c-row-head">
 											<div className="c-row-title">
 												<input
@@ -688,13 +668,14 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 													disabled={!workflow.isStage2Editable}
 													aria-label="节点名"
 													onChange={(event) => workflow.handleProxyNameChange(rowKey, event.target.value)}
+													onBlur={() => workflow.handleProxyNameBlur()}
 												/>
 												<p className="c-row-source">来源：{sourceLandingName}</p>
 											</div>
 											<div className="c-row-head-side">
 												<span className="c-node-type">{meta?.landingNodeType ?? "—"}</span>
 												<div className="c-row-actions">
-													{sourceRow ? (
+													{isDefaultInstance ? (
 														<button
 															type="button"
 															className="c-btn c-btn--sm"
@@ -737,9 +718,10 @@ export function SchemePage({ workflow, outputActions, primaryBlockingFeedbackPla
 											</div>
 											<div className="c-row-target">{renderTargetSelect(row, rowKey, meta)}</div>
 										</div>
-										{meta?.modeWarnings?.[row.mode]?.reasonText ? (
-											<p className="c-row-hint">⚠ {meta.modeWarnings[row.mode]?.reasonText}</p>
-										) : null}
+										{(() => {
+											const warningText = formatModeReason(meta?.modeWarnings?.[row.mode]);
+											return warningText ? <p className="c-row-hint">⚠ {warningText}</p> : null;
+										})()}
 										<ErrorBlock errors={rowErrors} />
 									</div>
 								);

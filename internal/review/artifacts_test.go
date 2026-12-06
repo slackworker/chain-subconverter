@@ -44,6 +44,57 @@ func (source *fakeTemplatePreparingSource) Convert(_ context.Context, request su
 	return source.result, source.err
 }
 
+type fakeManagedSnapshotSource struct {
+	result                  subconverter.ThreePassResult
+	templateConfig          string
+	gotPlans                []subconverter.ConvertPlan
+	renderManagedPass3Calls int
+}
+
+func (source *fakeManagedSnapshotSource) PrepareConversion(_ context.Context, stage1Input service.Stage1Input) (service.PreparedConversion, error) {
+	normalized := service.NormalizeStage1Input(stage1Input)
+	return service.PreparedConversion{
+		Request: subconverter.Request{
+			LandingRawText: normalized.LandingRawText,
+			TransitRawText: normalized.TransitRawText,
+			Options: subconverter.AdvancedOptions{
+				Emoji:          normalized.AdvancedOptions.Emoji,
+				UDP:            normalized.AdvancedOptions.UDP,
+				SkipCertVerify: normalized.AdvancedOptions.SkipCertVerify,
+				Config:         normalized.AdvancedOptions.Config,
+				Include:        append([]string(nil), normalized.AdvancedOptions.Include...),
+				Exclude:        append([]string(nil), normalized.AdvancedOptions.Exclude...),
+			},
+		},
+		TemplateConfig:       source.templateConfig,
+		EffectiveTemplateURL: "https://template-source.example/config.ini",
+		ManagedTemplateURL:   "http://managed-template.invalid/internal/templates/test.ini",
+	}, nil
+}
+
+func (source *fakeManagedSnapshotSource) Convert(_ context.Context, _ subconverter.Request) (subconverter.ThreePassResult, error) {
+	return source.result, nil
+}
+
+func (source *fakeManagedSnapshotSource) ConvertWithPlan(_ context.Context, _ subconverter.Request, plan subconverter.ConvertPlan) (subconverter.ThreePassResult, error) {
+	source.gotPlans = append(source.gotPlans, plan)
+	result := source.result
+	if !plan.IncludeFullBase {
+		result.FullBase = subconverter.PassResult{}
+	}
+	return result, nil
+}
+
+func (source *fakeManagedSnapshotSource) RenderManagedPass3(_ context.Context, _ service.PreparedConversion, managedLandingYAML string, managedTransitProxiesYAML string) (string, error) {
+	source.renderManagedPass3Calls++
+	return service.SynthesizeManagedPass3FullBaseYAML(
+		source.result.FullBase.YAML,
+		source.result.LandingDiscovery.YAML,
+		managedLandingYAML,
+		managedTransitProxiesYAML,
+	)
+}
+
 func TestBuildDefaultArtifacts_HappyPath(t *testing.T) {
 	testCase, err := LoadCase(filepath.Join("testdata", "3pass-ss2022-test-subscription"))
 	if err != nil {
@@ -66,14 +117,14 @@ func TestBuildDefaultArtifacts_HappyPath(t *testing.T) {
 	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/chain-targets.txt", "🇺🇸 美国节点")
 	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/landing-discovery.yaml", "SS2022-Test-256-US")
 	assertArtifactContains(t, stage1Bundle.Files, filepath.Join("stage2", "input", Stage2SnapshotFileName), "stage2Snapshot")
-	if len(stage1Bundle.Rows) != 1 {
-		t.Fatalf("len(stage1Bundle.Rows) = %d, want 1", len(stage1Bundle.Rows))
+	if len(service.FlatStage2Rows(stage1Bundle.Snapshot)) != 1 {
+		t.Fatalf("len(service.FlatStage2Rows(stage1Bundle.Snapshot)) = %d, want 1", len(service.FlatStage2Rows(stage1Bundle.Snapshot)))
 	}
-	if stage1Bundle.Rows[0].Mode != "chain" {
-		t.Fatalf("stage1Bundle.Rows[0].Mode = %q, want %q", stage1Bundle.Rows[0].Mode, "chain")
+	if service.FlatStage2Rows(stage1Bundle.Snapshot)[0].Mode != "chain" {
+		t.Fatalf("service.FlatStage2Rows(stage1Bundle.Snapshot)[0].Mode = %q, want %q", service.FlatStage2Rows(stage1Bundle.Snapshot)[0].Mode, "chain")
 	}
-	if stage1Bundle.Rows[0].TargetName == nil || *stage1Bundle.Rows[0].TargetName != "🇺🇸 美国节点" {
-		t.Fatalf("stage1Bundle.Rows[0].TargetName = %v, want %q", stage1Bundle.Rows[0].TargetName, "🇺🇸 美国节点")
+	if service.FlatStage2Rows(stage1Bundle.Snapshot)[0].TargetName == nil || *service.FlatStage2Rows(stage1Bundle.Snapshot)[0].TargetName != "🇺🇸 美国节点" {
+		t.Fatalf("service.FlatStage2Rows(stage1Bundle.Snapshot)[0].TargetName = %v, want %q", service.FlatStage2Rows(stage1Bundle.Snapshot)[0].TargetName, "🇺🇸 美国节点")
 	}
 	if findArtifact(stage1Bundle.Files, "stage1/output/forward-relays.txt").Content != "(none)\n" {
 		t.Fatalf("stage1/output/forward-relays.txt = %q, want %q", findArtifact(stage1Bundle.Files, "stage1/output/forward-relays.txt").Content, "(none)\n")
@@ -81,7 +132,7 @@ func TestBuildDefaultArtifacts_HappyPath(t *testing.T) {
 	if findArtifact(stage1Bundle.Files, "stage1/output/stage1-convert.response.json").Content == "" {
 		t.Fatal("stage1/output/stage1-convert.response.json should not be empty")
 	}
-	testCase.Stage2Input.Rows = cloneRows(stage1Bundle.Rows)
+	testCase.Stage2Input = stage1Bundle.Snapshot
 
 	stage2Bundle, err := BuildStage2Artifacts(context.Background(), &fakeConversionSource{
 		result: loadThreePassResult(t, fixtureDir),
@@ -101,7 +152,7 @@ func TestBuildDualLandingChainPortForwardArtifacts_HappyPath(t *testing.T) {
 	}
 
 	fixtureDir := filepath.Join("testdata", "dual-landing-chain-port-forward")
-	source := &fakeTemplatePreparingSource{
+	stage1Source := &fakeTemplatePreparingSource{
 		request: subconverter.Request{
 			LandingRawText: testCase.Stage1Input.LandingRawText,
 			TransitRawText: testCase.Stage1Input.TransitRawText,
@@ -118,16 +169,16 @@ func TestBuildDualLandingChainPortForwardArtifacts_HappyPath(t *testing.T) {
 		result:         loadThreePassResult(t, fixtureDir),
 	}
 
-	stage1Bundle, err := BuildStage1Artifacts(context.Background(), source, testCase)
+	stage1Bundle, err := BuildStage1Artifacts(context.Background(), stage1Source, testCase)
 	if err != nil {
 		t.Fatalf("BuildStage1Artifacts() error = %v", err)
 	}
 
-	if len(stage1Bundle.Rows) != 7 {
-		t.Fatalf("len(stage1Bundle.Rows) = %d, want 7", len(stage1Bundle.Rows))
+	if len(service.FlatStage2Rows(stage1Bundle.Snapshot)) != 5 {
+		t.Fatalf("len(service.FlatStage2Rows(stage1Bundle.Snapshot)) = %d, want 5", len(service.FlatStage2Rows(stage1Bundle.Snapshot)))
 	}
-	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/review-summary.md", "| 🇭🇰 Alpha-SS-HK | SS | chain | 🇭🇰 香港节点 |")
-	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/review-summary.md", "| 🇭🇰 Alpha-Reality-HK-PortForward | Reality | chain | 🇭🇰 香港节点 |")
+	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/review-summary.md", "| 🇸🇬 Alpha-SS-SG | SS | chain | 🇸🇬 新加坡节点 |")
+	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/review-summary.md", "| 🇸🇬 Alpha-Reality-SG | Reality | chain | 🇸🇬 新加坡节点 |")
 	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/review-summary.md", "| 🇯🇵 Beta-SS-JP | SS | chain | 🇯🇵 日本节点 |")
 	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/review-summary.md", "| 🇭🇰 Manual-SOCKS5-HK-Fallback | SOCKS5 | chain | 🇭🇰 香港节点 |")
 	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/forward-relays.txt", "relay-a.example.com:7443")
@@ -135,7 +186,11 @@ func TestBuildDualLandingChainPortForwardArtifacts_HappyPath(t *testing.T) {
 	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/template-diagnostics.json", "🇭🇰 香港节点")
 	assertArtifactContains(t, stage1Bundle.Files, "stage1/output/template-diagnostics.json", "🇯🇵 日本节点")
 
-	stage2Bundle, err := BuildStage2Artifacts(context.Background(), source, testCase, "http://localhost:11200", 0)
+	stage2Source := &fakeManagedSnapshotSource{
+		result:         loadThreePassResult(t, fixtureDir),
+		templateConfig: dualLandingChainPortForwardTemplateConfig(t),
+	}
+	stage2Bundle, err := BuildStage2Artifacts(context.Background(), stage2Source, testCase, "http://localhost:11200", 0)
 	if err != nil {
 		t.Fatalf("BuildStage2Artifacts() error = %v", err)
 	}
@@ -146,6 +201,40 @@ func TestBuildDualLandingChainPortForwardArtifacts_HappyPath(t *testing.T) {
 	assertArtifactEqualsTrimmed(t, stage2Bundle.Files, "stage2/output/short-links.response.json", readTextFixture(t, filepath.Join(fixtureDir, "stage2", "output", "short-links.response.json")))
 	assertArtifactEqualsTrimmed(t, stage2Bundle.Files, "stage2/output/long-url.payload.json", readTextFixture(t, filepath.Join(fixtureDir, "stage2", "output", "long-url.payload.json")))
 	assertArtifactEqualsTrimmed(t, stage2Bundle.Files, "stage2/output/complete-config.chain.yaml", readTextFixture(t, filepath.Join(fixtureDir, "stage2", "output", "complete-config.chain.yaml")))
+}
+
+func TestBuildStage2Artifacts_UsesManagedPass3SourcePathWhenAvailable(t *testing.T) {
+	testCase, err := LoadCase(filepath.Join("testdata", "dual-landing-chain-port-forward"))
+	if err != nil {
+		t.Fatalf("LoadCase() error = %v", err)
+	}
+	// Disable aggregation for this managed-pass3 path coverage.
+	for i := range testCase.Stage2Input.Servers {
+		testCase.Stage2Input.Servers[i].Aggregation = service.Stage2Aggregation{Enabled: false}
+	}
+
+	fixtureDir := filepath.Join("testdata", "dual-landing-chain-port-forward")
+	source := &fakeManagedSnapshotSource{
+		result:         loadThreePassResult(t, fixtureDir),
+		templateConfig: dualLandingChainPortForwardTemplateConfig(t),
+	}
+
+	_, err = BuildStage2Artifacts(context.Background(), source, testCase, "http://localhost:11200", 0)
+	if err != nil {
+		t.Fatalf("BuildStage2Artifacts() error = %v", err)
+	}
+
+	if source.renderManagedPass3Calls < 2 {
+		t.Fatalf("renderManagedPass3Calls = %d, want >= 2", source.renderManagedPass3Calls)
+	}
+	if len(source.gotPlans) == 0 {
+		t.Fatal("gotPlans is empty, want Stage1InitConvertPlan calls")
+	}
+	for _, plan := range source.gotPlans {
+		if plan != subconverter.Stage1InitConvertPlan() {
+			t.Fatalf("unexpected convert plan = %+v, want %+v", plan, subconverter.Stage1InitConvertPlan())
+		}
+	}
 }
 
 func dualLandingChainPortForwardTemplateConfig(t *testing.T) string {
@@ -181,8 +270,17 @@ func TestBuildStage1Artifacts_UsesPreparedTemplateConfigAndNormalizesManagedTemp
 				YAML:       "proxies:\n- {name: DE Landing, type: ss}\n",
 			},
 			TransitDiscovery: subconverter.PassResult{
-				RequestURL: "http://localhost:25511/sub?target=clash&url=https%3A%2F%2Ftransit.example%2Fsub&list=true&config=http%3A%2F%2F127.0.0.1%3A38123%2Finternal%2Ftemplates%2Fabc123.ini",
-				YAML:       "proxies:\n- {name: transit-de, type: ss}\n",
+				RequestURL: "http://localhost:25511/sub?target=clash&url=https%3A%2F%2Ftransit.example%2Fsub&config=http%3A%2F%2F127.0.0.1%3A38123%2Finternal%2Ftemplates%2Fabc123.ini",
+				YAML: strings.Join([]string{
+					"proxies:",
+					"- {name: transit-de, type: ss}",
+					"proxy-groups:",
+					"  - name: 🇩🇪 德国节点",
+					"    type: fallback",
+					"    proxies:",
+					"      - transit-de",
+					"",
+				}, "\n"),
 			},
 			FullBase: subconverter.PassResult{
 				RequestURL: "http://localhost:25511/sub?target=clash&url=https%3A%2F%2Flanding.example%2Fsub%7Chttps%3A%2F%2Ftransit.example%2Fsub&config=http%3A%2F%2F127.0.0.1%3A38123%2Finternal%2Ftemplates%2Fabc123.ini",
@@ -222,8 +320,8 @@ func TestBuildStage1Artifacts_UsesPreparedTemplateConfigAndNormalizesManagedTemp
 	if strings.Contains(findArtifact(bundle.Files, "stage1/output/landing-discovery.url.txt").Content, "abc123.ini") {
 		t.Fatalf("landing-discovery url should not expose raw managed template ID: %q", findArtifact(bundle.Files, "stage1/output/landing-discovery.url.txt").Content)
 	}
-	if len(bundle.Rows) != 1 || bundle.Rows[0].TargetName == nil || *bundle.Rows[0].TargetName != "🇩🇪 德国节点" {
-		t.Fatalf("bundle.Rows = %#v, want default chain target 🇩🇪 德国节点", bundle.Rows)
+	if len(service.FlatStage2Rows(bundle.Snapshot)) != 1 || service.FlatStage2Rows(bundle.Snapshot)[0].TargetName == nil || *service.FlatStage2Rows(bundle.Snapshot)[0].TargetName != "🇩🇪 德国节点" {
+		t.Fatalf("service.FlatStage2Rows(bundle.Snapshot) = %#v, want default chain target 🇩🇪 德国节点", service.FlatStage2Rows(bundle.Snapshot))
 	}
 }
 
@@ -235,8 +333,17 @@ func TestBuildStage1Artifacts_ReportsMissingRecognizedRegionGroupAsUnavailable(t
 				YAML:       "proxies:\n- {name: HK Landing, type: ss}\n",
 			},
 			TransitDiscovery: subconverter.PassResult{
-				RequestURL: "http://localhost:25500/sub?target=clash&url=https%3A%2F%2Ftransit.example%2Fsub&list=true",
-				YAML:       "proxies:\n- {name: transit-hk, type: ss}\n",
+				RequestURL: "http://localhost:25500/sub?target=clash&url=https%3A%2F%2Ftransit.example%2Fsub",
+				YAML: strings.Join([]string{
+					"proxies:",
+					"- {name: transit-hk, type: ss}",
+					"proxy-groups:",
+					"  - name: Missing HK Group",
+					"    type: fallback",
+					"    proxies:",
+					"      - transit-hk",
+					"",
+				}, "\n"),
 			},
 			FullBase: subconverter.PassResult{
 				RequestURL: "http://localhost:25500/sub?target=clash&url=https%3A%2F%2Flanding.example%2Fsub%7Chttps%3A%2F%2Ftransit.example%2Fsub",
@@ -273,12 +380,12 @@ func TestBuildStage1Artifacts_ReportsMissingRecognizedRegionGroupAsUnavailable(t
 	assertArtifactContains(t, bundle.Files, "stage1/output/template-diagnostics.json", "🇭🇰 香港节点")
 	assertArtifactContains(t, bundle.Files, "stage1/output/full-base.yaml", "Missing HK Group")
 	assertArtifactContains(t, bundle.Files, "stage1/output/stage1-convert.error.txt", "missing recognized region proxy-group")
-	assertArtifactContains(t, bundle.Files, "stage1/output/stage1-convert.error.txt", "managed template")
+	assertArtifactContains(t, bundle.Files, "stage1/output/stage1-convert.error.txt", "transit-discovery result")
 	if _, ok := findArtifactOK(bundle.Files, "stage1/output/stage1-convert.response.json"); ok {
 		t.Fatal("stage1/output/stage1-convert.response.json should be absent when Stage 1 auto-fill fails")
 	}
-	if len(bundle.Rows) != 0 {
-		t.Fatalf("len(bundle.Rows) = %d, want 0", len(bundle.Rows))
+	if len(service.FlatStage2Rows(bundle.Snapshot)) != 0 {
+		t.Fatalf("len(service.FlatStage2Rows(bundle.Snapshot)) = %d, want 0", len(service.FlatStage2Rows(bundle.Snapshot)))
 	}
 }
 

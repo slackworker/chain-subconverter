@@ -17,6 +17,7 @@ import (
 	"github.com/slackworker/chain-subconverter/internal/config"
 	"github.com/slackworker/chain-subconverter/internal/service"
 	"github.com/slackworker/chain-subconverter/internal/subconverter"
+	"github.com/slackworker/chain-subconverter/internal/testfixtures"
 )
 
 type fakeConversionSource struct {
@@ -25,6 +26,11 @@ type fakeConversionSource struct {
 	result             subconverter.ThreePassResult
 	err                error
 	defaultTemplateURL string
+}
+
+type fakeManagedConversionSource struct {
+	fakeConversionSource
+	templateConfig string
 }
 
 const (
@@ -48,10 +54,68 @@ func (source *fakeConversionSource) DefaultTemplateURL() string {
 	return source.defaultTemplateURL
 }
 
+func (source *fakeManagedConversionSource) PrepareConversion(_ context.Context, stage1Input service.Stage1Input) (service.PreparedConversion, error) {
+	normalized := service.NormalizeStage1Input(stage1Input)
+	return service.PreparedConversion{
+		Request: subconverter.Request{
+			LandingRawText: normalized.LandingRawText,
+			TransitRawText: normalized.TransitRawText,
+			Options: subconverter.AdvancedOptions{
+				Emoji:          normalized.AdvancedOptions.Emoji,
+				UDP:            normalized.AdvancedOptions.UDP,
+				SkipCertVerify: normalized.AdvancedOptions.SkipCertVerify,
+				Config:         normalized.AdvancedOptions.Config,
+				Include:        append([]string(nil), normalized.AdvancedOptions.Include...),
+				Exclude:        append([]string(nil), normalized.AdvancedOptions.Exclude...),
+			},
+		},
+		TemplateConfig: source.templateConfig,
+	}, nil
+}
+
+func (source *fakeManagedConversionSource) RenderManagedPass3(_ context.Context, _ service.PreparedConversion, managedLandingYAML string, managedTransitProxiesYAML string) (string, error) {
+	return service.SynthesizeManagedPass3FullBaseYAML(
+		source.result.FullBase.YAML,
+		source.result.LandingDiscovery.YAML,
+		managedLandingYAML,
+		managedTransitProxiesYAML,
+	)
+}
+
+func dualLandingChainPortForwardTemplateConfig(t *testing.T) string {
+	t.Helper()
+
+	scenario, err := testfixtures.LoadStage1Scenario(filepath.Join("..", "..", "testdata", "canonical-scenarios", "dual-landing-chain-port-forward.stage1.json"))
+	if err != nil {
+		t.Fatalf("LoadStage1Scenario() error = %v", err)
+	}
+	if scenario.TemplateFixture == nil {
+		t.Fatal("TemplateFixture should not be nil")
+	}
+	content, err := scenario.ReadRelativeFile(scenario.TemplateFixture.ContentFile)
+	if err != nil {
+		t.Fatalf("ReadRelativeFile(%q) error = %v", scenario.TemplateFixture.ContentFile, err)
+	}
+	return content
+}
+
+func dualLandingManagedConversionSource(t *testing.T) *fakeManagedConversionSource {
+	t.Helper()
+	fixtureDir := fixtureDirectoryNamed(t, dualLandingChainPortForwardFixtureName)
+	return &fakeManagedConversionSource{
+		fakeConversionSource: fakeConversionSource{result: loadThreePassResult(t, fixtureDir)},
+		templateConfig:       dualLandingChainPortForwardTemplateConfig(t),
+	}
+}
+
 func TestStage1ConvertHandler_HappyPath(t *testing.T) {
 	fixtureDir := fixtureDirectory(t)
 	requestBody := readTextFixture(t, filepath.Join(fixtureDir, "stage1", "output", "stage1-convert.request.json"))
 	expectedResponse := readTextFixture(t, filepath.Join(fixtureDir, "stage1", "output", "stage1-convert.response.json"))
+	var expected service.Stage1ConvertResponse
+	if err := json.Unmarshal([]byte(expectedResponse), &expected); err != nil {
+		t.Fatalf("decode expected response JSON: %v", err)
+	}
 
 	handler := mustNewTestHandler(t, &fakeConversionSource{
 		result: loadThreePassResult(t, fixtureDir),
@@ -72,15 +136,20 @@ func TestStage1ConvertHandler_HappyPath(t *testing.T) {
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response JSON: %v", err)
 	}
-	if got := mustMarshalIndented(t, response); strings.TrimSpace(got) != strings.TrimSpace(expectedResponse) {
-		t.Fatalf("stage1 response mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, expectedResponse)
+	if !reflect.DeepEqual(normalizeStage1ConvertResponseForContract(response), normalizeStage1ConvertResponseForContract(expected)) {
+		t.Fatalf("stage1 response mismatch:\n--- got ---\n%s\n--- want ---\n%s", mustMarshalIndented(t, response), mustMarshalIndented(t, expected))
 	}
+	assertStage2InitRowsHaveServer(t, service.LegacyInitFromCatalog(response.Stage2.Catalog).Rows)
 }
 
 func TestStage1ConvertHandler_DualLandingChainPortForwardHappyPath(t *testing.T) {
 	fixtureDir := fixtureDirectoryNamed(t, dualLandingChainPortForwardFixtureName)
 	requestBody := readTextFixture(t, filepath.Join(fixtureDir, "stage1", "output", "stage1-convert.request.json"))
 	expectedResponse := readTextFixture(t, filepath.Join(fixtureDir, "stage1", "output", "stage1-convert.response.json"))
+	var expected service.Stage1ConvertResponse
+	if err := json.Unmarshal([]byte(expectedResponse), &expected); err != nil {
+		t.Fatalf("decode expected response JSON: %v", err)
+	}
 
 	handler := mustNewTestHandler(t, &fakeConversionSource{
 		result: loadThreePassResult(t, fixtureDir),
@@ -101,14 +170,15 @@ func TestStage1ConvertHandler_DualLandingChainPortForwardHappyPath(t *testing.T)
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response JSON: %v", err)
 	}
-	if got := mustMarshalIndented(t, response); strings.TrimSpace(got) != strings.TrimSpace(expectedResponse) {
-		t.Fatalf("dual-landing stage1 response mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, expectedResponse)
+	if !reflect.DeepEqual(normalizeStage1ConvertResponseForContract(response), normalizeStage1ConvertResponseForContract(expected)) {
+		t.Fatalf("dual-landing stage1 response mismatch:\n--- got ---\n%s\n--- want ---\n%s", mustMarshalIndented(t, response), mustMarshalIndented(t, expected))
 	}
-	if len(response.Stage2Init.Rows) != 7 {
-		t.Fatalf("len(response.Stage2Init.Rows) = %d, want 7", len(response.Stage2Init.Rows))
+	assertStage2InitRowsHaveServer(t, service.LegacyInitFromCatalog(response.Stage2.Catalog).Rows)
+	if len(service.LegacyInitFromCatalog(response.Stage2.Catalog).Rows) != 5 {
+		t.Fatalf("len(service.LegacyInitFromCatalog(response.Stage2.Catalog).Rows) = %d, want 5", len(service.LegacyInitFromCatalog(response.Stage2.Catalog).Rows))
 	}
-	if len(response.Stage2Init.ForwardRelays) != 2 {
-		t.Fatalf("len(response.Stage2Init.ForwardRelays) = %d, want 2", len(response.Stage2Init.ForwardRelays))
+	if len(service.LegacyInitFromCatalog(response.Stage2.Catalog).ForwardRelays) != 2 {
+		t.Fatalf("len(service.LegacyInitFromCatalog(response.Stage2.Catalog).ForwardRelays) = %d, want 2", len(service.LegacyInitFromCatalog(response.Stage2.Catalog).ForwardRelays))
 	}
 }
 
@@ -289,7 +359,7 @@ func TestResolveURLHandler_ResolvesShortURL(t *testing.T) {
 
 	storedLongURL, err := service.EncodeLongURL(
 		"https://legacy.example.com/base",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -318,7 +388,7 @@ func TestResolveURLHandler_ResolvesShortURL(t *testing.T) {
 
 	wantLongURL, err := service.EncodeLongURL(
 		"http://localhost:11200",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -334,10 +404,10 @@ func TestResolveURLHandler_ResolvesShortURL(t *testing.T) {
 	if response.RestoreStatus != "replayable" {
 		t.Fatalf("restoreStatus mismatch: got %q want %q", response.RestoreStatus, "replayable")
 	}
-	if len(response.Stage2Snapshot.Rows) != 1 {
-		t.Fatalf("len(response.Stage2Snapshot.Rows) = %d, want 1", len(response.Stage2Snapshot.Rows))
+	if len(service.FlatStage2Rows(response.Stage2.Snapshot)) != 1 {
+		t.Fatalf("len(service.FlatStage2Rows(response.Stage2.Snapshot)) = %d, want 1", len(service.FlatStage2Rows(response.Stage2.Snapshot)))
 	}
-	row := response.Stage2Snapshot.Rows[0]
+	row := service.FlatStage2Rows(response.Stage2.Snapshot)[0]
 	if row.RowID != "🇺🇸 SS2022-Test-256-US" || row.SourceLandingNodeName != "🇺🇸 SS2022-Test-256-US" || row.ProxyName != "🇺🇸 SS2022-Test-256-US" {
 		t.Fatalf("derived row identity mismatch: got %+v", row)
 	}
@@ -359,7 +429,7 @@ func TestResolveURLHandler_DualLandingChainPortForwardLongURL(t *testing.T) {
 
 	legacyLongURL, err := service.EncodeLongURL(
 		"https://legacy.example.com/base",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -427,8 +497,8 @@ func TestResolveURLHandler_DualLandingChainPortForwardShortURL(t *testing.T) {
 	if response.LongURL != expectedShortLinkResponse.LongURL {
 		t.Fatalf("longUrl mismatch: got %q want %q", response.LongURL, expectedShortLinkResponse.LongURL)
 	}
-	if len(response.Stage2Snapshot.Rows) != 7 {
-		t.Fatalf("len(response.Stage2Snapshot.Rows) = %d, want 7", len(response.Stage2Snapshot.Rows))
+	if len(service.FlatStage2Rows(response.Stage2.Snapshot)) != 8 {
+		t.Fatalf("len(service.FlatStage2Rows(response.Stage2.Snapshot)) = %d, want 8", len(service.FlatStage2Rows(response.Stage2.Snapshot)))
 	}
 }
 
@@ -445,6 +515,60 @@ func TestResolveURLHandler_MapsShortURLNotFoundToSpecModel(t *testing.T) {
 		Scope:   "stage3_field",
 		Context: map[string]any{"field": "currentLinkInput"},
 	})
+}
+
+func TestResolveURLHandler_DowngradesTransitSourceFetchToConflicted(t *testing.T) {
+	fixtureDir := fixtureDirectory(t)
+	var requestPayload service.GenerateRequest
+	readJSONFixture(t, filepath.Join(fixtureDir, "stage2", "output", "generate.request.json"), &requestPayload)
+
+	longURL, err := service.EncodeLongURL(
+		"http://example.com",
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
+		0,
+	)
+	if err != nil {
+		t.Fatalf("EncodeLongURL() error = %v", err)
+	}
+
+	handler := mustNewTestHandler(t, &fakeConversionSource{
+		err: subconverter.NewUnavailableError(
+			"transit-discovery",
+			errors.New("unexpected HTTP status 502"),
+			subconverter.WithUnavailableUserInputSource(subconverter.UnavailableInputSourceTransit),
+		),
+	})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/resolve-url", strings.NewReader(`{"url":"`+longURL+`"}`))
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+
+	var response service.ResolveURLResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response JSON: %v", err)
+	}
+	if response.RestoreStatus != "conflicted" {
+		t.Fatalf("restoreStatus mismatch: got %q want %q", response.RestoreStatus, "conflicted")
+	}
+	if response.Stage1Input.LandingRawText != requestPayload.Stage1Input.LandingRawText {
+		t.Fatalf("landingRawText was not restored")
+	}
+	if response.Stage1Input.TransitRawText != requestPayload.Stage1Input.TransitRawText {
+		t.Fatalf("transitRawText was not restored")
+	}
+	if len(response.BlockingErrors) != 0 {
+		t.Fatalf("expected no blocking errors, got %v", response.BlockingErrors)
+	}
+	if len(response.RestoreConflicts) != 1 || response.RestoreConflicts[0].ReasonCode != "SOURCE_FETCH_FAILED" {
+		t.Fatalf("restoreConflicts mismatch: got %v", response.RestoreConflicts)
+	}
+	if response.RestoreConflicts[0].ReasonArgs["userInputSource"] != "transit" {
+		t.Fatalf("userInputSource mismatch: got %#v", response.RestoreConflicts[0].ReasonArgs)
+	}
 }
 
 func TestResolveURLHandler_MapsDecodeFailuresToStage3FieldScope(t *testing.T) {
@@ -510,7 +634,7 @@ func TestShortLinksHandler_HappyPath(t *testing.T) {
 
 	legacyLongURL, err := service.EncodeLongURL(
 		"https://legacy.example.com/base",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -536,7 +660,7 @@ func TestShortLinksHandler_HappyPath(t *testing.T) {
 
 	wantLongURL, err := service.EncodeLongURL(
 		"http://localhost:11200",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -589,7 +713,7 @@ func TestShortLinksHandler_DualLandingChainPortForwardHappyPath(t *testing.T) {
 
 	legacyLongURL, err := service.EncodeLongURL(
 		"https://legacy.example.com/base",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -638,7 +762,7 @@ func TestShortLinksHandler_UsesTrustedForwardedHeadersForPublicShortURL(t *testi
 
 	legacyLongURL, err := service.EncodeLongURL(
 		"https://legacy.example.com/base",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -794,6 +918,161 @@ func TestSubscriptionHandler_HappyPath(t *testing.T) {
 	}
 }
 
+func TestSubscriptionHandler_ForwardsClientUserAgentToUpstreamRequest(t *testing.T) {
+	fixtureDir := fixtureDirectory(t)
+
+	var generateResponse service.GenerateResponse
+	readJSONFixture(t, filepath.Join(fixtureDir, "stage2", "output", "generate.response.json"), &generateResponse)
+
+	source := &fakeConversionSource{
+		result: loadThreePassResult(t, fixtureDir),
+	}
+	handler := mustNewTestHandler(t, source)
+
+	const clientUA = "clash-verge/v2.4.5"
+	request := httptest.NewRequest(http.MethodGet, generateResponse.LongURL, nil)
+	request.Header.Set("User-Agent", clientUA)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if source.gotRequest.UserAgent != clientUA {
+		t.Fatalf("upstream UserAgent = %q, want %q", source.gotRequest.UserAgent, clientUA)
+	}
+}
+
+func TestSubscriptionHandler_OmitsUserAgentOverrideWhenClientHeaderAbsent(t *testing.T) {
+	fixtureDir := fixtureDirectory(t)
+
+	var generateResponse service.GenerateResponse
+	readJSONFixture(t, filepath.Join(fixtureDir, "stage2", "output", "generate.response.json"), &generateResponse)
+
+	source := &fakeConversionSource{
+		result: loadThreePassResult(t, fixtureDir),
+	}
+	handler := mustNewTestHandler(t, source)
+
+	request := httptest.NewRequest(http.MethodGet, generateResponse.LongURL, nil)
+	request.Header.Del("User-Agent")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if source.gotRequest.UserAgent != "" {
+		t.Fatalf("upstream UserAgent = %q, want empty so default applies at subconverter client", source.gotRequest.UserAgent)
+	}
+}
+
+func TestSubscriptionHandler_DoesNotForwardBrowserFamilyUserAgent(t *testing.T) {
+	fixtureDir := fixtureDirectory(t)
+
+	var generateResponse service.GenerateResponse
+	readJSONFixture(t, filepath.Join(fixtureDir, "stage2", "output", "generate.response.json"), &generateResponse)
+
+	source := &fakeConversionSource{
+		result: loadThreePassResult(t, fixtureDir),
+	}
+	handler := mustNewTestHandler(t, source)
+
+	request := httptest.NewRequest(http.MethodGet, generateResponse.LongURL, nil)
+	request.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if source.gotRequest.UserAgent != "" {
+		t.Fatalf("upstream UserAgent = %q, want empty so default applies for browser-family UA", source.gotRequest.UserAgent)
+	}
+}
+
+func TestSubscriptionHandler_MapsTemplateUnavailableToSpecModel(t *testing.T) {
+	templateServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusBadGateway)
+		_, _ = writer.Write([]byte("unavailable"))
+	}))
+	defer templateServer.Close()
+
+	handler := mustNewTestHandler(t, newManagedSourceForTemplateFetchTests(t, "https://templates.example.com/default.ini"))
+	request := httptest.NewRequest(http.MethodGet, encodeSubscriptionLongURL(t, templateServer.URL), nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	retryable := true
+	assertBlockingError(t, recorder, http.StatusServiceUnavailable, service.BlockingError{
+		Code:      "TEMPLATE_CONFIG_UNAVAILABLE",
+		Message:   "模板 URL 当前不可用：无法从 127.0.0.1 拉取模板内容。",
+		Scope:     "global",
+		Retryable: &retryable,
+	})
+}
+
+func TestSubscriptionHandler_MapsInvalidTemplateConfigToSpecModel(t *testing.T) {
+	templateServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer templateServer.Close()
+
+	handler := mustNewTestHandler(t, newManagedSourceForTemplateFetchTests(t, "https://templates.example.com/default.ini"))
+	request := httptest.NewRequest(http.MethodGet, encodeSubscriptionLongURL(t, templateServer.URL), nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	assertBlockingError(t, recorder, http.StatusUnprocessableEntity, service.BlockingError{
+		Code:    "INVALID_TEMPLATE_CONFIG",
+		Message: "template content is empty",
+		Scope:   "stage1_field",
+		Context: map[string]any{"field": "config"},
+	})
+}
+
+func TestSubscriptionHandler_MapsUntypedRenderFailureToRenderFailed(t *testing.T) {
+	longURL := encodeSubscriptionLongURL(t, "https://templates.example.com/default.ini")
+	handler := mustNewTestHandler(t, &fakeConversionSource{
+		err: errors.New("parse full-base YAML: unexpected content"),
+	})
+
+	request := httptest.NewRequest(http.MethodGet, longURL, nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	assertBlockingError(t, recorder, http.StatusInternalServerError, service.BlockingError{
+		Code:    "RENDER_FAILED",
+		Message: internalErrorUserMessage,
+		Scope:   "global",
+	})
+}
+
+func TestSubscriptionHandler_MapsUnparseableDiscoveryYAMLToUnavailable(t *testing.T) {
+	longURL := encodeSubscriptionLongURL(t, "https://templates.example.com/default.ini")
+	handler := mustNewTestHandler(t, &fakeConversionSource{
+		result: subconverter.ThreePassResult{
+			LandingDiscovery: subconverter.PassResult{YAML: "<html>not clash yaml</html>"},
+			TransitDiscovery: subconverter.PassResult{YAML: "<html>not clash yaml</html>"},
+		},
+	})
+
+	request := httptest.NewRequest(http.MethodGet, longURL, nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	assertBlockingError(t, recorder, http.StatusServiceUnavailable, service.BlockingError{
+		Code:    "SUBCONVERTER_UNAVAILABLE",
+		Message: "转换服务已响应，但返回结果不完整或未成功应用所需规则。请检查阶段 1 输入和模板设置后重试。",
+		Scope:   "global",
+		Context: map[string]any{"diagnostic": map[string]any{
+			"problemClass":    unavailableProblemConversionResultInvalid,
+			"userInputSource": unavailableInputSourceLanding,
+		}},
+		Retryable: boolPtr(true),
+	})
+}
+
 func TestSubscriptionHandler_DualLandingChainPortForwardHappyPath(t *testing.T) {
 	fixtureDir := fixtureDirectoryNamed(t, dualLandingChainPortForwardFixtureName)
 	expectedConfig := readTextFixture(t, filepath.Join(fixtureDir, "stage2", "output", "complete-config.chain.yaml"))
@@ -801,9 +1080,7 @@ func TestSubscriptionHandler_DualLandingChainPortForwardHappyPath(t *testing.T) 
 	var generateResponse service.GenerateResponse
 	readJSONFixture(t, filepath.Join(fixtureDir, "stage2", "output", "generate.response.json"), &generateResponse)
 
-	handler := mustNewTestHandler(t, &fakeConversionSource{
-		result: loadThreePassResult(t, fixtureDir),
-	})
+	handler := mustNewTestHandler(t, dualLandingManagedConversionSource(t))
 
 	request := httptest.NewRequest(http.MethodGet, generateResponse.LongURL, nil)
 	recorder := httptest.NewRecorder()
@@ -848,49 +1125,42 @@ func TestSubscriptionHandler_DownloadDisposition(t *testing.T) {
 	}
 }
 
-func TestSubscriptionHandler_CompatibleOuterQueryOverridesDecodedPayload(t *testing.T) {
+func TestSubscriptionHandler_RejectsUnsupportedOuterQueryEmojiOverride(t *testing.T) {
 	fixtureDir := fixtureDirectory(t)
 
 	var generateResponse service.GenerateResponse
 	readJSONFixture(t, filepath.Join(fixtureDir, "stage2", "output", "generate.response.json"), &generateResponse)
 
-	source := &fakeConversionSource{result: loadThreePassResult(t, fixtureDir)}
-	handler := mustNewTestHandler(t, source)
+	handler := mustNewTestHandler(t, &fakeConversionSource{result: loadThreePassResult(t, fixtureDir)})
 
 	request := httptest.NewRequest(http.MethodGet, generateResponse.LongURL+"&emoji=false", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
-	}
-	if source.gotRequest.Options.Emoji == nil || *source.gotRequest.Options.Emoji {
-		t.Fatalf("expected emoji override to propagate as false, got %+v", source.gotRequest.Options.Emoji)
-	}
+	assertBlockingError(t, recorder, http.StatusUnprocessableEntity, service.BlockingError{
+		Code:    "INVALID_LONG_URL",
+		Message: `validate long URL query: unsupported query parameter "emoji"`,
+		Scope:   "global",
+	})
 }
 
-func TestSubscriptionHandler_PassesThroughExtraQueryToSubconverter(t *testing.T) {
+func TestSubscriptionHandler_RejectsUnsupportedExtraQuery(t *testing.T) {
 	fixtureDir := fixtureDirectory(t)
 
 	var generateResponse service.GenerateResponse
 	readJSONFixture(t, filepath.Join(fixtureDir, "stage2", "output", "generate.response.json"), &generateResponse)
 
-	source := &fakeConversionSource{result: loadThreePassResult(t, fixtureDir)}
-	handler := mustNewTestHandler(t, source)
+	handler := mustNewTestHandler(t, &fakeConversionSource{result: loadThreePassResult(t, fixtureDir)})
 
 	request := httptest.NewRequest(http.MethodGet, generateResponse.LongURL+"&tfo=true", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
-	}
-	if got := source.gotRequest.ExtraQuery.Get("tfo"); got != "true" {
-		t.Fatalf("expected passthrough query tfo=true, got %q", got)
-	}
-	if source.gotRequest.ExtraQuery.Get("download") != "" {
-		t.Fatalf("download query must not passthrough, got %+v", source.gotRequest.ExtraQuery)
-	}
+	assertBlockingError(t, recorder, http.StatusUnprocessableEntity, service.BlockingError{
+		Code:    "INVALID_LONG_URL",
+		Message: `validate long URL query: unsupported query parameter "tfo"`,
+		Scope:   "global",
+	})
 }
 
 func TestSubscriptionHandler_MapsConnectionFailureToBusinessMessage(t *testing.T) {
@@ -900,9 +1170,11 @@ func TestSubscriptionHandler_MapsConnectionFailureToBusinessMessage(t *testing.T
 			service.Stage1Input{AdvancedOptions: service.AdvancedOptions{Config: stringPtr("https://templates.example.com/default.ini")}},
 			service.Stage2Snapshot{
 				Rows: []service.Stage2Row{{
-					LandingNodeName: "HK 01",
-					Mode:            "none",
-					TargetName:      nil,
+					RowID:                 "hk-1",
+					SourceLandingNodeName: "HK 01",
+					ProxyName:             "HK 01",
+					Mode:                  "none",
+					TargetName:            nil,
 				}},
 			},
 		),
@@ -941,7 +1213,7 @@ func TestShortSubscriptionHandler_HappyPath(t *testing.T) {
 
 	storedLongURL, err := service.EncodeLongURL(
 		"https://legacy.example.com/base",
-		service.BuildLongURLPayload(requestPayload.Stage1Input, requestPayload.Stage2Snapshot),
+		service.BuildLongURLPayload(requestPayload.Stage1Input, stage2SnapshotFromGenerateRequest(requestPayload)),
 		0,
 	)
 	if err != nil {
@@ -1301,21 +1573,65 @@ func TestStage1ConvertHandler_MapsForwardRelayErrorToSpecModel(t *testing.T) {
 	})
 }
 
+func TestStage1ConvertHandler_RejectsLandingWithoutServerField(t *testing.T) {
+	handler := mustNewTestHandler(t, &fakeConversionSource{
+		result: singleLandingResult("HK Landing", "ss", true),
+	})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/stage1/convert", strings.NewReader(`{"stage1Input":{"landingRawText":"","transitRawText":"","forwardRelayItems":[],"advancedOptions":{"emoji":true,"udp":true,"skipCertVerify":false,"config":"https://templates.example.com/default.ini","include":[],"exclude":[]}}}`))
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusServiceUnavailable, recorder.Body.String())
+	}
+	var response struct {
+		Messages       []service.Message       `json:"messages"`
+		BlockingErrors []service.BlockingError `json:"blockingErrors"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode error response JSON: %v", err)
+	}
+	if len(response.BlockingErrors) != 1 {
+		t.Fatalf("expected 1 blocking error, got %v", response.BlockingErrors)
+	}
+	if response.BlockingErrors[0].Code != "SUBCONVERTER_UNAVAILABLE" || response.BlockingErrors[0].Scope != "global" {
+		t.Fatalf("blocking error mismatch: got %+v", response.BlockingErrors[0])
+	}
+}
+
 func TestGenerateHandler_MapsRowsetMismatchToSpecModel(t *testing.T) {
 	fixtureDir := fixtureDirectory(t)
 	handler := mustNewTestHandler(t, &fakeConversionSource{
 		result: loadThreePassResult(t, fixtureDir),
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/api/generate", strings.NewReader(`{"stage1Input":{"landingRawText":"ss://landing","transitRawText":"ss://transit","forwardRelayItems":[],"advancedOptions":{"emoji":true,"udp":true,"skipCertVerify":false,"config":"https://templates.example.com/default.ini","include":[],"exclude":[]}},"stage2Snapshot":{"rows":[{"landingNodeName":"missing-row","mode":"chain","targetName":"🇭🇰 香港节点"}]}}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/generate", strings.NewReader(`{"stage1Input":{"landingRawText":"ss://landing","transitRawText":"ss://transit","forwardRelayItems":[],"advancedOptions":{"emoji":true,"udp":true,"skipCertVerify":false,"config":"https://templates.example.com/default.ini","include":[],"exclude":[]}},"stage2Snapshot":{"rows":[{"rowId":"missing-row","sourceLandingNodeName":"missing-row","proxyName":"missing-row","mode":"chain","targetName":"🇭🇰 香港节点"}]}}`))
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	assertBlockingError(t, recorder, http.StatusUnprocessableEntity, service.BlockingError{
-		Code:    "STAGE2_ROWSET_MISMATCH",
-		Message: "stage2 rowset mismatch",
-		Scope:   "global",
-	})
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status mismatch: got %d want %d, body=%s", recorder.Code, http.StatusUnprocessableEntity, recorder.Body.String())
+	}
+	var response struct {
+		BlockingErrors []service.BlockingError `json:"blockingErrors"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode error response JSON: %v", err)
+	}
+	if len(response.BlockingErrors) < 1 || response.BlockingErrors[0].Code != "STAGE2_ROWSET_MISMATCH" || response.BlockingErrors[0].Scope != "global" {
+		t.Fatalf("expected STAGE2_ROWSET_MISMATCH first, got %v", response.BlockingErrors)
+	}
+	hasLandingNotFound := false
+	for _, blockingError := range response.BlockingErrors {
+		if blockingError.Code == "LANDING_NODE_NOT_FOUND" {
+			hasLandingNotFound = true
+			break
+		}
+	}
+	if !hasLandingNotFound {
+		t.Fatalf("expected LANDING_NODE_NOT_FOUND alongside rowset mismatch, got %v", response.BlockingErrors)
+	}
 }
 
 func TestGenerateHandler_AllowsInternalLongURLBeyondPublicBudget(t *testing.T) {
@@ -1379,25 +1695,23 @@ func TestGenerateHandler_MapsEmptyChainTargetToSpecModel(t *testing.T) {
 		result: singleLandingResult("Unknown Landing", "ss", false),
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/api/generate", strings.NewReader(`{"stage1Input":{"landingRawText":"ss://landing","transitRawText":"","forwardRelayItems":[],"advancedOptions":{"emoji":true,"udp":true,"skipCertVerify":false,"config":"https://templates.example.com/default.ini","include":[],"exclude":[]}},"stage2Snapshot":{"rows":[{"landingNodeName":"Unknown Landing","mode":"chain","targetName":"🇭🇰 香港节点"}]}}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/generate", strings.NewReader(`{"stage1Input":{"landingRawText":"ss://landing","transitRawText":"","forwardRelayItems":[],"advancedOptions":{"emoji":true,"udp":true,"skipCertVerify":false,"config":"https://templates.example.com/default.ini","include":[],"exclude":[]}},"stage2Snapshot":{"rows":[{"rowId":"Unknown Landing","sourceLandingNodeName":"Unknown Landing","proxyName":"Unknown Landing","mode":"chain","targetName":"🇭🇰 香港节点"}]}}`))
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
 	assertBlockingError(t, recorder, http.StatusUnprocessableEntity, service.BlockingError{
 		Code:    "EMPTY_CHAIN_TARGET",
 		Message: "chain target is empty",
-		Scope:   "stage2_row",
+		Scope:   "stage2_instance",
 		Context: map[string]any{
-			"rowId":                 "Unknown Landing",
-			"sourceLandingNodeName": "Unknown Landing",
-			"proxyName":             "Unknown Landing",
-			"landingNodeName":       "Unknown Landing",
-			"field":                 "targetName",
+			"sourceId":  "Unknown Landing",
+			"proxyName": "Unknown Landing",
+			"field":     "targetName",
 		},
 	})
 }
 
-func TestSubscriptionHandler_MapsRenderFailureToRenderFailed(t *testing.T) {
+func TestSubscriptionHandler_RejectsLandingWithoutServerField(t *testing.T) {
 	targetName := "relay.example.com:80"
 	longURL, err := service.EncodeLongURL(
 		"http://localhost:11200",
@@ -1410,9 +1724,11 @@ func TestSubscriptionHandler_MapsRenderFailureToRenderFailed(t *testing.T) {
 			},
 			service.Stage2Snapshot{
 				Rows: []service.Stage2Row{{
-					LandingNodeName: "HK Landing",
-					Mode:            "port_forward",
-					TargetName:      &targetName,
+					RowID:                 "hk-1",
+					SourceLandingNodeName: "HK Landing",
+					ProxyName:             "HK Landing",
+					Mode:                  "port_forward",
+					TargetName:            &targetName,
 				}},
 			},
 		),
@@ -1430,10 +1746,15 @@ func TestSubscriptionHandler_MapsRenderFailureToRenderFailed(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	assertBlockingError(t, recorder, http.StatusInternalServerError, service.BlockingError{
-		Code:    "RENDER_FAILED",
-		Message: internalErrorUserMessage,
+	assertBlockingError(t, recorder, http.StatusServiceUnavailable, service.BlockingError{
+		Code:    "SUBCONVERTER_UNAVAILABLE",
+		Message: "转换服务已响应，但返回结果不完整或未成功应用所需规则。请检查阶段 1 输入和模板设置后重试。",
 		Scope:   "global",
+		Context: map[string]any{"diagnostic": map[string]any{
+			"problemClass":    unavailableProblemConversionResultInvalid,
+			"userInputSource": unavailableInputSourceLanding,
+		}},
+		Retryable: boolPtr(true),
 	})
 }
 
@@ -1487,9 +1808,11 @@ func TestSubscriptionHandler_RejectsSchemaInvalidLongURLAsInvalidLongURL(t *test
 			service.Stage1Input{AdvancedOptions: service.AdvancedOptions{Config: stringPtr("https://templates.example.com/default.ini")}},
 			service.Stage2Snapshot{
 				Rows: []service.Stage2Row{{
-					LandingNodeName: "HK 01",
-					Mode:            "none",
-					TargetName:      &targetName,
+					RowID:                 "hk-1",
+					SourceLandingNodeName: "HK 01",
+					ProxyName:             "HK 01",
+					Mode:                  "none",
+					TargetName:            &targetName,
 				}},
 			},
 		),
@@ -1519,8 +1842,10 @@ func TestShortLinksHandler_RejectsSchemaInvalidLongURLAsInvalidLongURL(t *testin
 			service.Stage1Input{AdvancedOptions: service.AdvancedOptions{Config: stringPtr("https://templates.example.com/default.ini")}},
 			service.Stage2Snapshot{
 				Rows: []service.Stage2Row{{
-					LandingNodeName: "HK 01",
-					Mode:            "unsupported",
+					RowID:                 "hk-1",
+					SourceLandingNodeName: "HK 01",
+					ProxyName:             "HK 01",
+					Mode:                  "unsupported",
 				}},
 			},
 		),
@@ -1545,7 +1870,7 @@ func TestShortLinksHandler_RejectsSchemaInvalidLongURLAsInvalidLongURL(t *testin
 }
 
 func TestManagedTemplateHandler_ServesConfiguredPrefixedRoute(t *testing.T) {
-	templateConfig := "custom_proxy_group=DE Special`fallback`(DE|德国)`https://cp.cloudflare.com/generate_204`300,,50\n"
+	templateConfig := "custom_proxy_group=DE Special`fallback`(DE|德国)`https://cp.cloudflare.com/generate_204`300,,50\nadd_emoji=false\nremove_old_emoji=false\n"
 	templateServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte(templateConfig))
 	}))
@@ -1629,6 +1954,58 @@ func mustNewTestHandler(t *testing.T, source service.ConversionSource, options .
 	t.Helper()
 
 	return mustNewTestHandlerWithShortLinks(t, source, service.NewInMemoryShortLinkStore(), options...)
+}
+
+func encodeSubscriptionLongURL(t *testing.T, templateURL string) string {
+	t.Helper()
+
+	longURL, err := service.EncodeLongURL(
+		"http://localhost:11200",
+		service.BuildLongURLPayload(
+			service.Stage1Input{AdvancedOptions: service.AdvancedOptions{Config: stringPtr(templateURL)}},
+			service.Stage2Snapshot{
+				Rows: []service.Stage2Row{{
+					RowID:                 "hk-1",
+					SourceLandingNodeName: "HK 01",
+					ProxyName:             "HK 01",
+					Mode:                  "none",
+					TargetName:            nil,
+				}},
+			},
+		),
+		0,
+	)
+	if err != nil {
+		t.Fatalf("EncodeLongURL() error = %v", err)
+	}
+	return longURL
+}
+
+func newManagedSourceForTemplateFetchTests(t *testing.T, defaultTemplateURL string) *service.ManagedConversionSource {
+	t.Helper()
+
+	client, err := subconverter.NewClient(config.Subconverter{
+		UpstreamBaseURL: "http://localhost:25511/sub?",
+		Timeout:         time.Second,
+		MaxInFlight:     1,
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	source, err := service.NewManagedConversionSource(
+		client,
+		service.NewInMemoryTemplateContentStore(),
+		"http://localhost:11200",
+		time.Second,
+		service.ManagedConversionSourceOptions{
+			DefaultTemplateURL:   defaultTemplateURL,
+			AllowPrivateNetworks: true,
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewManagedConversionSource() error = %v", err)
+	}
+	return source
 }
 
 func mustNewTestHandlerWithShortLinks(t *testing.T, source service.ConversionSource, shortLinkStore service.ShortLinkStore, options ...HandlerOption) *Handler {
@@ -1774,8 +2151,8 @@ func assertResolveURLReplayableResponse(t *testing.T, response service.ResolveUR
 	if !reflect.DeepEqual(response.Stage1Input, requestPayload.Stage1Input) {
 		t.Fatalf("stage1Input mismatch: got %#v want %#v", response.Stage1Input, requestPayload.Stage1Input)
 	}
-	if !reflect.DeepEqual(normalizeStage2SnapshotForContract(response.Stage2Snapshot), normalizeStage2SnapshotForContract(requestPayload.Stage2Snapshot)) {
-		t.Fatalf("stage2Snapshot mismatch: got %#v want %#v", response.Stage2Snapshot, requestPayload.Stage2Snapshot)
+	if !reflect.DeepEqual(normalizeStage2SnapshotForContract(response.Stage2.Snapshot), normalizeStage2SnapshotForContract(stage2SnapshotFromGenerateRequest(requestPayload))) {
+		t.Fatalf("stage2Snapshot mismatch: got %#v want %#v", response.Stage2.Snapshot, stage2SnapshotFromGenerateRequest(requestPayload))
 	}
 	if !reflect.DeepEqual(response.Messages, []service.Message{{
 		Level:   "info",
@@ -1795,6 +2172,34 @@ func normalizeStage2SnapshotForContract(snapshot service.Stage2Snapshot) service
 		normalized.Rows[index].ProxyName = ""
 	}
 	return normalized
+}
+
+func normalizeStage1ConvertResponseForContract(response service.Stage1ConvertResponse) service.Stage1ConvertResponse {
+	normalized := response
+	servers := append([]service.Stage2CatalogServer(nil), response.Stage2.Catalog.Servers...)
+	for si := range servers {
+		sources := append([]service.Stage2CatalogSource(nil), servers[si].Sources...)
+		servers[si].Sources = sources
+		servers[si].ServerKey = ""
+	}
+	normalized.Stage2.Catalog.Servers = servers
+	return normalized
+}
+
+func stage2SnapshotFromGenerateRequest(request service.GenerateRequest) service.Stage2Snapshot {
+	if len(request.Stage2.Snapshot.Servers) > 0 {
+		return request.Stage2.Snapshot
+	}
+	return request.Stage2Snapshot
+}
+
+func assertStage2InitRowsHaveServer(t *testing.T, rows []service.Stage2InitRow) {
+	t.Helper()
+	for _, row := range rows {
+		if strings.TrimSpace(row.Server) == "" {
+			t.Fatalf("stage2Init row %q has empty server", row.ProxyName)
+		}
+	}
 }
 
 func assertBlockingError(t *testing.T, recorder *httptest.ResponseRecorder, wantStatus int, want service.BlockingError) {
@@ -1869,8 +2274,37 @@ func singleLandingResult(landingName string, landingType string, omitServer bool
 
 	return subconverter.ThreePassResult{
 		LandingDiscovery: subconverter.PassResult{YAML: "proxies:\n- {name: " + landingName + ", type: " + landingType + "}\n"},
-		TransitDiscovery: subconverter.PassResult{YAML: "proxies:\n"},
-		FullBase:         subconverter.PassResult{YAML: fullBaseYAML},
+		TransitDiscovery: subconverter.PassResult{YAML: strings.Join([]string{
+			"proxies:",
+			"- {name: " + landingName + ", type: " + landingType + "}",
+			"proxy-groups:",
+			"  - name: 🇭🇰 香港节点",
+			"    type: select",
+			"    proxies:",
+			"      - " + landingName,
+			"  - name: 🇺🇸 美国节点",
+			"    type: select",
+			"    proxies:",
+			"      - " + landingName,
+			"  - name: 🇯🇵 日本节点",
+			"    type: select",
+			"    proxies:",
+			"      - " + landingName,
+			"  - name: 🇸🇬 新加坡节点",
+			"    type: select",
+			"    proxies:",
+			"      - " + landingName,
+			"  - name: 🇼🇸 台湾节点",
+			"    type: select",
+			"    proxies:",
+			"      - " + landingName,
+			"  - name: 🇰🇷 韩国节点",
+			"    type: select",
+			"    proxies:",
+			"      - " + landingName,
+			"",
+		}, "\n")},
+		FullBase: subconverter.PassResult{YAML: fullBaseYAML},
 	}
 }
 

@@ -1,5 +1,5 @@
 import type { ResponseOriginStage } from "./state";
-import type { BlockingError, Message, Stage2Row } from "../types/api";
+import type { BlockingError, Message, RestoreConflict, Stage2Row } from "../types/api";
 
 type NoticePlacement = "global" | "stage-local";
 
@@ -19,6 +19,21 @@ function hasOperationalBlockingErrors(errors: BlockingError[]) {
 	return errors.some((error) => error.scope !== "global");
 }
 
+/** 主阻断反馈位只展示摘要；同 code+message 的多条行级错误（如 DUPLICATE_PROXY_NAME）合并为一条。 */
+export function dedupeBlockingErrorsForDisplay(errors: BlockingError[]): BlockingError[] {
+	const seen = new Set<string>();
+	const deduped: BlockingError[] = [];
+	for (const error of errors) {
+		const key = `${error.code}\0${error.message}`;
+		if (seen.has(key)) {
+			continue;
+		}
+		seen.add(key);
+		deduped.push(error);
+	}
+	return deduped;
+}
+
 export function getPrimaryBlockingErrorsForStage(
 	errors: BlockingError[],
 	responseOriginStage: ResponseOriginStage | null,
@@ -28,7 +43,7 @@ export function getPrimaryBlockingErrorsForStage(
 		return [];
 	}
 
-	return errors;
+	return dedupeBlockingErrorsForDisplay(errors);
 }
 
 export function getGlobalPrimaryBlockingErrors(
@@ -40,12 +55,12 @@ export function getGlobalPrimaryBlockingErrors(
 		return [];
 	}
 	if (placement === "global") {
-		return errors;
+		return dedupeBlockingErrorsForDisplay(errors);
 	}
 	if (responseOriginStage !== null && hasOperationalBlockingErrors(errors)) {
 		return [];
 	}
-	return errors;
+	return dedupeBlockingErrorsForDisplay(errors);
 }
 
 export function getOriginStageLabel(stage: ResponseOriginStage | null) {
@@ -69,34 +84,65 @@ export function getStage3FieldErrors(errors: BlockingError[], field: string) {
 	return errors.filter((error) => error.scope === "stage3_field" && error.context?.field === field);
 }
 
-function getStage2RowMatchKeys(row: Stage2Row | string) {
-	const values = typeof row === "string"
-		? [row]
-		: [row.rowId, row.proxyName, row.landingNodeName, row.sourceLandingNodeName];
-	const keys = new Set<string>();
-	for (const value of values) {
-		const trimmed = String(value ?? "").trim();
-		if (trimmed !== "") {
-			keys.add(trimmed);
-		}
-	}
-	return keys;
+function trimContextValue(value: unknown): string {
+	return String(value ?? "").trim();
 }
 
+/** `stage2_instance` 必须同时匹配 sourceId + proxyName，不能只按 sourceId 命中同源复制行。 */
 function matchesStage2RowError(error: BlockingError, row: Stage2Row | string) {
-	if (error.scope !== "stage2_row") {
+	if (error.scope !== "stage2_instance") {
 		return false;
 	}
-	const keys = getStage2RowMatchKeys(row);
-	if (keys.size === 0) {
+	const errorSourceId = trimContextValue(error.context?.sourceId);
+	const errorProxyName = trimContextValue(error.context?.proxyName);
+	if (errorSourceId === "" || errorProxyName === "") {
 		return false;
 	}
-	return ["rowId", "proxyName", "landingNodeName", "sourceLandingNodeName"]
-		.some((contextKey) => keys.has(String(error.context?.[contextKey] ?? "").trim()));
+	if (typeof row === "string") {
+		return false;
+	}
+	return row.sourceId.trim() === errorSourceId && row.proxyName.trim() === errorProxyName;
 }
 
 export function getRowErrors(errors: BlockingError[], row: Stage2Row | string) {
 	return errors.filter((error) => matchesStage2RowError(error, row));
+}
+
+export function restoreConflictsAsRowErrors(conflicts: RestoreConflict[]): BlockingError[] {
+	const errors: BlockingError[] = [];
+	for (const conflict of conflicts) {
+		const sourceId = trimContextValue(conflict.reasonArgs?.sourceId);
+		const proxyName = trimContextValue(conflict.reasonArgs?.proxyName);
+		if (sourceId === "" || proxyName === "") {
+			continue;
+		}
+		errors.push({
+			code: conflict.reasonCode,
+			message: restoreConflictRowMessage(conflict.reasonCode),
+			scope: "stage2_instance",
+			context: conflict.reasonArgs,
+		});
+	}
+	return errors;
+}
+
+function restoreConflictRowMessage(reasonCode: string): string {
+	switch (reasonCode) {
+		case "TARGET_NOT_FOUND":
+			return "target not found";
+		case "LANDING_NODE_NOT_FOUND":
+			return "landing node not found";
+		case "EMPTY_CHAIN_TARGET":
+			return "chain target is empty";
+		case "DUPLICATE_PROXY_NAME":
+			return "duplicate proxy name";
+		default:
+			return reasonCode;
+	}
+}
+
+export function getRestoreConflictRowErrors(conflicts: RestoreConflict[], row: Stage2Row | string) {
+	return getRowErrors(restoreConflictsAsRowErrors(conflicts), row);
 }
 
 export function clearStage1FieldErrors(errors: BlockingError[], fields: string | string[]) {
@@ -110,6 +156,29 @@ export function clearStage1FieldErrors(errors: BlockingError[], fields: string |
 
 export function clearStage2RowErrors(errors: BlockingError[], row: Stage2Row | string) {
 	return errors.filter((error) => !matchesStage2RowError(error, row));
+}
+
+export function clearStage2ServerErrors(errors: BlockingError[], serverKey: string) {
+	const key = serverKey.trim();
+	if (key === "") {
+		return errors;
+	}
+	return errors.filter((error) => !(error.scope === "stage2_server" && trimContextValue(error.context?.serverKey) === key));
+}
+
+export function isDuplicateProxyNameError(error: BlockingError) {
+	return error.code === "DUPLICATE_PROXY_NAME" && error.scope === "stage2_instance";
+}
+
+export function clearDuplicateProxyNameErrors(errors: BlockingError[]) {
+	return errors.filter((error) => !isDuplicateProxyNameError(error));
+}
+
+export function mergeDuplicateProxyNameErrors(
+	errors: BlockingError[],
+	duplicateErrors: BlockingError[],
+) {
+	return [...clearDuplicateProxyNameErrors(errors), ...duplicateErrors];
 }
 
 export function clearStage3FieldErrors(errors: BlockingError[], fields: string | string[]) {
@@ -130,7 +199,8 @@ export function clearBlockingErrorsSupersededByStage2Stale(
 	errors: BlockingError[],
 	responseOriginStage: ResponseOriginStage | null,
 ): BlockingError[] {
-	const withoutRow = errors.filter((error) => error.scope !== "stage2_row");
+	const withoutRow = errors.filter((error) =>
+		error.scope !== "stage2_instance" && error.scope !== "stage2_server");
 	if (responseOriginStage === "stage2") {
 		return [];
 	}

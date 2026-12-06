@@ -143,7 +143,10 @@ func CanonicalShortLinkStateKey(rawLongURL string, limits InputLimits) (string, 
 		return "", err
 	}
 
-	return encodeLongURLStateKey(BuildLongURLPayload(payload.Stage1Input, payload.Stage2Snapshot))
+	canonicalPayloadForStateKey := canonicalizeLongURLPayloadForShortLinkStateKey(
+		BuildLongURLPayload(payload.Stage1Input, payload.Stage2Snapshot),
+	)
+	return encodeLongURLStateKey(canonicalPayloadForStateKey)
 }
 
 func canonicalizeShortLinkTarget(publicBaseURL string, rawLongURL string, maxLongURLLength int, limits InputLimits) (canonicalShortLinkTarget, error) {
@@ -161,7 +164,8 @@ func canonicalizeShortLinkTarget(publicBaseURL string, rawLongURL string, maxLon
 	}
 
 	canonicalPayload := BuildLongURLPayload(payload.Stage1Input, payload.Stage2Snapshot)
-	stateKey, err := encodeLongURLStateKey(canonicalPayload)
+	canonicalPayloadForStateKey := canonicalizeLongURLPayloadForShortLinkStateKey(canonicalPayload)
+	stateKey, err := encodeLongURLStateKey(canonicalPayloadForStateKey)
 	if err != nil {
 		return canonicalShortLinkTarget{}, fmt.Errorf("encode canonical short link state key: %w", err)
 	}
@@ -175,4 +179,48 @@ func canonicalizeShortLinkTarget(publicBaseURL string, rawLongURL string, maxLon
 		LongURL:  canonicalLongURL,
 		StateKey: stateKey,
 	}, nil
+}
+
+func canonicalizeLongURLPayloadForShortLinkStateKey(payload LongURLPayload) LongURLPayload {
+	canonical := payload
+	canonical.Stage2Snapshot = CanonicalizeStage2SnapshotForLinkEncoding(payload.Stage2Snapshot)
+	return canonical
+}
+
+func compareStringFields(left []string, right []string) int {
+	limit := len(left)
+	if len(right) < limit {
+		limit = len(right)
+	}
+	for index := 0; index < limit; index++ {
+		if left[index] == right[index] {
+			continue
+		}
+		if left[index] < right[index] {
+			return -1
+		}
+		return 1
+	}
+	switch {
+	case len(left) < len(right):
+		return -1
+	case len(left) > len(right):
+		return 1
+	default:
+		return 0
+	}
+}
+
+func normalizeOptionalStringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(*value)
+}
+
+func boolToCanonicalString(value bool) string {
+	if value {
+		return "1"
+	}
+	return "0"
 }
